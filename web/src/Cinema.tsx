@@ -1,112 +1,38 @@
 import { FolderField } from './FolderPicker'
-import { usePlaybackPreparation } from './usePlaybackPreparation'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
 import {
-  Check,
-  CheckCircle2,
+  ArrowLeft,
   ChevronRight,
   Clapperboard,
-  Clock3,
-  ExternalLink,
   Film,
   Folder,
   FolderPlus,
-  History,
-  Info,
   LibraryBig,
   LoaderCircle,
-  Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings2,
-  Star,
   Trash2,
-  Tv,
   WifiOff,
   X,
 } from 'lucide-react'
-import { api, bytes, dateTime } from './api'
+import { api } from './api'
 import { Confirm, EmptyState, ErrorState, IconButton, Loading, Modal } from './components'
 import { MediaViewer, RecoveryDialog } from './dialogs'
 import { TaskDetail } from './TaskDetail'
-import {
-  canWatch,
-  clockTime,
-  displayName,
-  episode,
-  groupShows,
-  nextEpisode,
-  playLabel,
-  progress,
-  progressLabel,
-  coverSource,
-} from './cinemaModel'
-import type { Collection, FilmInfo, Library, Show, Video } from './cinemaModel'
+import { canWatch, groupShows, nextEpisode, sections, viewingRows, browseShows, libraryName } from './cinemaModel'
+import type { Collection, FilmInfo, Library, Show, Video, Section } from './cinemaModel'
+import { Detail, Shelf, LibraryTile, FilmCard } from './CinemaBrowse'
 import './cinema.css'
 
 const kinds = { auto: '自动识别', movies: '电影', series: '剧集 / 番剧' }
-const tabs = {
-  home: '精选',
-  all: '全部影片',
-  series: '剧集',
-  movies: '电影',
-  continue: '继续观看',
-  recent: '最近播放',
-  watched: '已看完',
-}
-type Tab = keyof typeof tabs
 type Match = { metadata?: FilmInfo; offline?: boolean }
 const endpoint = (v: Video) => '/cinema/match/' + encodeURIComponent(v.id)
-
-function Cover({ video: v, account }: { video: Video; account: string }) {
-  const remote = v.metadata?.poster
-  const thumbnail = `/api/v1/files/${encodeURIComponent(v.id)}/thumbnail`
-  const fallback =
-    v.remote_id && ['present', 'drift'].includes(v.state)
-      ? thumbnail
-      : `${thumbnail}?cinema=1&account=${encodeURIComponent(account)}&remote=${encodeURIComponent(v.remote_id || '')}`
-  const [errors, setErrors] = useState<string[]>([])
-  useEffect(() => {
-    if (!errors.length) return
-    const retry = () => setErrors([])
-    window.addEventListener('online', retry)
-    return () => window.removeEventListener('online', retry)
-  }, [errors.length])
-  const src = coverSource(remote, v.matched, fallback, errors)
-  return (
-    <span className={`cinema-cover palette-${(v.title.codePointAt(0) || 0) % 5}`}>
-      <Clapperboard size={54} strokeWidth={1.25} />
-      {src ? (
-        <img
-          key={src}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          src={src}
-          alt=""
-          onError={() => setErrors((prev) => [...prev, src])}
-        />
-      ) : (
-        !v.matched && <i />
-      )}
-    </span>
-  )
-}
-
-function Progress({ video }: { video: Video }) {
-  const n = progress(video)
-  return n ? (
-    <span className="cinema-progress" aria-label={`已观看 ${n}%`}>
-      <i style={{ width: n + '%' }} />
-    </span>
-  ) : null
-}
 
 function FolderEditor({ initial, close, done }: { initial: Collection; close: () => void; done: () => void }) {
   const [id, setID] = useState(initial.id)
@@ -244,163 +170,29 @@ function MatchEditor({ video, close, done }: { video: Video; close: () => void; 
   )
 }
 
-function FilmSource({ film }: { film: FilmInfo }) {
-  const base = film.source === 'TVmaze' ? 'https://www.tvmaze.com/shows/' : 'https://bgm.tv/subject/'
-  return (
-    <a className="cinema-source" href={base + film.id} target="_blank" rel="noreferrer">
-      {film.source}
-      <ExternalLink size={12} />
-    </a>
-  )
-}
-
-function Detail({
-  show,
-  initialID,
-  account,
-  online,
-  close,
-  play,
-  match,
-}: {
-  show: Show
-  initialID: string
-  account: string
-  online: boolean
-  close: () => void
-  play: (v: Video) => void
-  match: (v: Video) => void
-}) {
-  const client = useQueryClient()
-  const navigate = useNavigate()
-  const [choice, setChoice] = useState(initialID)
-  const v = show.videos.find((x) => x.id === choice) || show.current
-  const [busy, setBusy] = useState(false)
-  usePlaybackPreparation(v, account)
-  const seasons = [...new Set(show.videos.map((x) => x.season))]
-  async function history(action: 'reset' | 'watched') {
-    try {
-      setBusy(true)
-      await api('/cinema/history/' + encodeURIComponent(v.id), { action }, 'PATCH')
-      await Promise.all(['cinema', 'files', 'media', 'detail'].map((key) => client.invalidateQueries({ queryKey: [key] })))
-      toast.success(action === 'reset' ? '已清除该视频的播放记录' : '已标记为看完')
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Modal open wide className="cinema-detail" title={displayName(v)} onClose={close}>
-      <div className="modal-body">
-        <div className="cinema-summary">
-          <Cover video={v} account={account} />
-          <div>
-            <div className="cinema-meta">
-              {v.series ? <Tv size={16} /> : <Film size={16} />}
-              {v.series ? '剧集' : '电影'} {v.metadata?.date?.slice(0, 4) || v.year}
-              {!!v.metadata?.score && (
-                <span>
-                  <Star size={14} fill="currentColor" />
-                  {v.metadata.score.toFixed(1)}
-                </span>
-              )}
-              {v.metadata && <FilmSource film={v.metadata} />}
-            </div>
-            {v.metadata?.original && v.metadata.original !== displayName(v) && <h3>{v.metadata.original}</h3>}
-            {v.metadata?.summary && <p>{v.metadata.summary}</p>}
-            {online && (
-              <button className="cinema-link" onClick={() => match(v)}>
-                <Search size={13} />
-                重新匹配
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="cinema-current">
-          <strong>{v.name}</strong>
-          <button
-            onClick={() =>
-              navigate('/files?folder=' + encodeURIComponent(v.parent_id) + '&locate=' + encodeURIComponent(v.id))
-            }
-          >
-            <Folder size={14} />
-            {v.parent_path} <ExternalLink size={13} />
-          </button>
-          <Progress video={v} />
-          <small>
-            {progressLabel(v)} · {bytes(v.size)}
-            {v.played_at ? ' · 上次播放 ' + dateTime(v.played_at) : ''}
-          </small>
-          <div className="cinema-actions">
-            <button className="button primary" onClick={() => play(v)}>
-              <Play size={15} fill="currentColor" />
-              {playLabel(v)}
-            </button>
-            {!v.watched && (
-              <button className="button secondary" disabled={busy} onClick={() => history('watched')}>
-                <CheckCircle2 size={15} />
-                标为看完
-              </button>
-            )}
-            {(v.watched || !!v.played_at || !!v.position) && (
-              <button className="button secondary" disabled={busy} onClick={() => history('reset')}>
-                <RotateCcw size={14} />
-                重置记录
-              </button>
-            )}
-          </div>
-        </div>
-        {v.series && (
-          <>
-            <div className="cinema-section-head">
-              <h3>选集 · {show.videos.length} 集</h3>
-              {seasons.length > 1 && (
-                <select
-                  value={v.season}
-                  aria-label="选择季"
-                  onChange={(e) => setChoice(show.videos.find((x) => x.season === Number(e.target.value))!.id)}
-                >
-                  {seasons.map((s) => (
-                    <option key={s} value={s}>
-                      第 {s} 季
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            <div className="cinema-episodes">
-              {show.videos
-                .filter((x) => x.season === v.season)
-                .map((x) => (
-                  <button title={x.name} key={x.id} aria-pressed={choice === x.id} onClick={() => setChoice(x.id)}>
-                    {x.watched && <Check size={14} />}
-                    <span>{x.episode ? `第 ${x.episode} 集` : x.name}</span>
-                    <Progress video={x} />
-                  </button>
-                ))}
-            </div>
-          </>
-        )}
-      </div>
-    </Modal>
-  )
-}
-
-function byActivity(a: Show, b: Show) {
-  return (b.last?.played_at || 0) - (a.last?.played_at || 0)
-}
 const blank: Collection = { id: '', kind: 'auto', online: true, path: '', inactive: false }
+
+const nav: Section[] = ['home', 'all', 'movies', 'series', 'favorites', 'recent']
+const views: Section[] = ['all', 'movies', 'series', 'favorites', 'recent', 'continue', 'next', 'watched']
+const homeLimit = 12
 
 export default function CinemaPage({ account }: { account: string }) {
   const [params, setParams] = useSearchParams()
-  const [tab, setTab] = useState<Tab>('home')
-  const [folder, setFolder] = useState('')
-  const [search, setSearch] = useState('')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const folder = params.get('library') || ''
+  const search = params.get('q') || ''
+  const detail = params.get('item') || ''
+  const order = params.get('sort') || 'new'
+  const watch = params.get('status') || ''
+  const section = params.get('section') as Section
+  const mode: Section = views.includes(section) ? section : search.trim() || folder ? 'all' : 'home'
+  const top = useRef<HTMLDivElement>(null)
+  const scroll = useRef<{ y: number; x: number[] }>({ y: 0, x: [] })
+  const [fromStart, setFromStart] = useState(false)
   const [editor, setEditor] = useState<Collection | null>(null)
   const [manage, setManage] = useState(false)
   const [remove, setRemove] = useState<Collection | null>(null)
-  const [detail, setDetail] = useState<string>('')
   const [match, setMatch] = useState<Video | null>(null)
   const [player, setPlayer] = useState<Video | null>(null)
   const [recover, setRecover] = useState<string[] | null>(null)
@@ -408,9 +200,7 @@ export default function CinemaPage({ account }: { account: string }) {
   const [limit, setLimit] = useState(48)
   const [offline, setOffline] = useState(false)
   const client = useQueryClient()
-  const [order, setOrder] = useState('new')
   const q = useQuery({ queryKey: ['cinema', account], queryFn: () => api<Library>('/cinema'), staleTime: 0 })
-  const loading = q.isLoading
   const data = q.data
   const addID = params.get('add')
   useEffect(() => {
@@ -420,59 +210,93 @@ export default function CinemaPage({ account }: { account: string }) {
     }
   }, [addID, data, setParams])
   const folders = data?.folders || []
-  useEffect(() => {
-    if (folder && data && !data.folders.some((f) => f.id === folder)) setFolder('')
-  }, [folder, data])
+  const collection = folders.find((f) => f.id === folder)
   const shows = useMemo(() => {
-    const videos = (data?.items || [])
-      .filter((v) => !folder || v.folder === folder)
-      .map((v) => {
-        if (!v.lookup) return v
-        return { ...v, matched: v.matched || offline, metadata: data?.metadata[v.lookup] }
-      })
-    return groupShows(videos)
-  }, [data, folder, offline])
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase()
-    return shows.filter(
-      (s) =>
-        !needle ||
-        s.videos.some((v) =>
-          [v.title, v.name, v.metadata?.name, v.metadata?.original].some((name) => name?.toLowerCase().includes(needle)),
-        ),
-    )
-  }, [shows, search])
-  const ongoing = filtered.filter((s) => !s.finished && (s.current.position > 0 || s.last?.watched)).sort(byActivity)
-  const recent = filtered
-    .flatMap((s) => s.videos.filter((v) => v.played_at).map((v) => ({ ...s, key: v.id, current: v, last: v })))
-    .sort(byActivity)
-  const mode = search.trim() && tab === 'home' ? 'all' : tab
-  const featured = mode === 'home' ? ongoing[0] || filtered[0] : undefined
-  let list =
-    mode === 'recent'
-      ? recent
-      : mode === 'continue'
-        ? ongoing
-        : filtered.filter((s) =>
-            mode === 'movies'
-              ? !s.current.series
-              : mode === 'series'
-                ? s.current.series
-                : mode === 'watched'
-                  ? s.finished
-                  : true,
-          )
-  if (mode !== 'recent' && mode !== 'continue' && order === 'name')
-    list = [...list].sort((a, b) => displayName(a.current).localeCompare(displayName(b.current), 'zh', { numeric: true }))
-  const visible = list.slice(0, limit)
+    const videos = (data?.items || []).map((v) => {
+      if (!v.lookup) return v
+      return { ...v, matched: v.matched || offline, metadata: data?.metadata[v.lookup] }
+    })
+    return groupShows(videos).sort((a, b) => b.created - a.created)
+  }, [data, offline])
+  const libraries = useMemo(() => {
+    const byID = new Map<string, Show[]>()
+    for (const show of shows) {
+      const id = show.current.folder
+      const list = byID.get(id)
+      if (list) list.push(show)
+      else byID.set(id, [show])
+    }
+    return (data?.folders || []).filter((f) => !f.inactive).map((f) => ({ folder: f, shows: byID.get(f.id) || [] }))
+  }, [data?.folders, shows])
   const selected = detail ? shows.find((s) => s.videos.some((v) => v.id === detail)) : undefined
-  const queue = [
-    ...(selected ? [selected] : []),
-    ...(featured ? [featured] : []),
-    ...(mode === 'home' ? [...ongoing.slice(0, 8), ...recent.slice(0, 8)] : []),
-    ...visible,
-  ]
-  const pending = queue.map((s) => s.current).find((v) => !v.matched)
+  const chosen = selected?.videos.find((v) => v.id === detail)
+  const scoped = folder ? libraries.find((l) => l.folder.id === folder)?.shows || [] : shows
+  const rows = useMemo(() => viewingRows(scoped), [scoped])
+  const individual = mode === 'continue' || mode === 'next' || mode === 'recent' || mode === 'favorites'
+  const orderedByTime = individual && mode !== 'favorites'
+  const list = useMemo(
+    () => (mode === 'home' || detail ? [] : browseShows(individual ? rows[mode] : scoped, mode, search, order, watch)),
+    [individual, rows, scoped, mode, search, order, watch, detail],
+  )
+  const visible = list.slice(0, limit)
+  const resume = rows.continue.slice(0, homeLimit)
+  const upcoming = rows.next.slice(0, homeLimit)
+  const recent = rows.recent.slice(0, homeLimit)
+  const queue = detail
+    ? chosen
+      ? [chosen]
+      : []
+    : mode === 'home'
+      ? [
+          ...resume,
+          ...upcoming,
+          ...libraries.flatMap((l) => l.shows.slice(0, 3)),
+          ...recent,
+          ...libraries.flatMap((l) => l.shows.slice(3, homeLimit)),
+        ].map((s) => s.current)
+      : visible.map((s) => s.current)
+  const pending = queue.find((v) => v.lookup && !v.matched)
+  function browse(section: Section, library = '', replace = false) {
+    const p = new URLSearchParams()
+    if (section !== 'home') p.set('section', section)
+    if (library) p.set('library', library)
+    setParams(p, { replace })
+  }
+  function filter(key: string, value: string) {
+    const p = new URLSearchParams(params)
+    if (value) p.set(key, value)
+    else p.delete(key)
+    setParams(p, { replace: true })
+  }
+  function open(v: Video) {
+    const p = new URLSearchParams(params)
+    if (!detail) {
+      scroll.current = {
+        y: top.current?.scrollTop || 0,
+        x: Array.from(top.current?.querySelectorAll<HTMLElement>('.cinema-strip') || [], (el) => el.scrollLeft),
+      }
+    }
+    p.set('item', v.id)
+    setParams(p, { replace: !!detail, state: { fromShelf: !detail || location.state?.fromShelf } })
+  }
+  function back() {
+    if (location.state?.fromShelf) navigate(-1)
+    else filter('item', '')
+  }
+  useLayoutEffect(() => {
+    setLimit(48)
+    scroll.current = { y: 0, x: [] }
+  }, [folder, mode, search, order, watch])
+  useLayoutEffect(() => {
+    const container = top.current
+    if (!container) return
+    container.scrollTop = detail ? 0 : scroll.current.y
+    if (!detail) {
+      container.querySelectorAll<HTMLElement>('.cinema-strip').forEach((el, i) => {
+        el.scrollLeft = scroll.current.x[i] || 0
+      })
+    }
+  }, [!!detail, folder, mode, search, order, watch])
   const pendingID = pending?.id,
     key = pending?.lookup
 
@@ -521,16 +345,19 @@ export default function CinemaPage({ account }: { account: string }) {
     await q.refetch()
     setOffline(false)
   }
-  function play(v: Video) {
+  function play(v: Video, start = false) {
     if (v.transfer) setTask(v.transfer.job_id)
     else if (!canWatch(v)) setRecover([v.id])
-    else setPlayer(v)
+    else {
+      setFromStart(start)
+      setPlayer(v)
+    }
   }
   async function removeFolder() {
     if (!remove) return
     try {
       await api('/cinema/folders/' + encodeURIComponent(remove.id), {}, 'DELETE')
-      if (folder === remove.id) setFolder('')
+      if (folder === remove.id) browse('home', '', true)
       await reload()
       toast.success('已从影视库移除，文件和播放记录已保留')
     } catch (e) {
@@ -539,124 +366,66 @@ export default function CinemaPage({ account }: { account: string }) {
       setRemove(null)
     }
   }
-  const top = useRef<HTMLDivElement>(null)
-  function changeTab(t: Tab) {
-    setTab(t)
-    setLimit(48)
-    top.current?.scrollTo({ top: 0 })
-  }
-  function card(show: Show, wide = false) {
-    const v = show.current
-    const watched = mode === 'recent' || wide ? v.watched : show.finished
-    return (
-      <article className={`cinema-card${wide ? ' wide' : ''}`} key={show.key}>
-        <button
-          className="cinema-art"
-          onClick={() => (wide || mode === 'recent' ? play(v) : setDetail(v.id))}
-          title={v.name}
-          aria-label={`${wide ? playLabel(v) : '查看'} ${displayName(v)} ${episode(v)}`}
-        >
-          <Cover video={v} account={account} />
-          {watched ? (
-            <span className="cinema-badge watched">
-              <Check size={14} />
-              已看完
-            </span>
-          ) : !canWatch(v) ? (
-            <span className="cinema-badge">{v.transfer ? '传输中' : '待恢复'}</span>
-          ) : !wide && !!v.metadata?.score ? (
-            <span className="cinema-badge score">
-              <Star size={12} fill="currentColor" />
-              {v.metadata.score.toFixed(1)}
-            </span>
-          ) : null}
-          <span className="cinema-hover">
-            {wide || mode === 'recent' ? <Play size={25} fill="currentColor" /> : <Info size={25} />}
-          </span>
-          {!watched && <Progress video={v} />}
-        </button>
-        <button className="cinema-caption" onClick={() => setDetail(v.id)} title={v.name}>
-          <strong>{displayName(v)}</strong>
-          <small>
-            {wide || mode === 'recent'
-              ? [episode(v), mode === 'recent' ? dateTime(v.played_at || 0) : progressLabel(v)].filter(Boolean).join(' · ')
-              : [
-                  v.metadata?.date?.slice(0, 4) || v.year,
-                  v.series ? `${show.videos.length} 集` : '电影',
-                  v.position > 0 && !watched ? `看到 ${clockTime(v.position)}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-          </small>
-        </button>
-      </article>
-    )
-  }
-  function rail(title: string, values: Show[], target: Tab) {
-    if (!values.length) return null
-    return (
-      <section className="cinema-rail">
-        <div className="cinema-section-head">
-          <h2>{title}</h2>
-          <button onClick={() => changeTab(target)}>
-            查看全部 <ChevronRight size={15} />
-          </button>
-        </div>
-        <div className="cinema-strip">{values.slice(0, 8).map((s) => card(s, true))}</div>
-      </section>
-    )
-  }
-  const hero = featured?.current
   const next = nextEpisode(shows, player)
-  return (
-    <div className="scroll-page cinema" ref={top}>
-      <div className="cinema-controls">
+  const controls = (
+    <div className="cinema-controls">
+      <nav aria-label="影视库导航" className="cinema-tabs">
+        {nav.map((t) => (
+          <button key={t} aria-pressed={mode === t && !folder} onClick={() => browse(t)}>
+            {sections[t]}
+          </button>
+        ))}
+      </nav>
+      <div className="cinema-tools">
         <div className="cinema-search">
-          <Search size={16} />
+          <Search size={17} />
           <input
+            type="text"
             aria-label="搜索影视库"
+            placeholder={collection ? '在此媒体库中搜索' : '搜索影片、剧集或文件名'}
             value={search}
-            placeholder="搜索片名、剧集或文件名"
-            onChange={(e) => {
-              setSearch(e.target.value)
-              setLimit(48)
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing) filter('q', '')
             }}
+            onChange={(e) => filter('q', e.target.value)}
           />
           {search && (
-            <button aria-label="清除搜索" onClick={() => setSearch('')}>
-              <X size={15} />
+            <button aria-label="清除搜索" onClick={() => filter('q', '')}>
+              <X size={16} />
             </button>
           )}
         </div>
-        <select
-          aria-label="选择影视目录"
-          value={folder}
-          onChange={(e) => {
-            setFolder(e.target.value)
-            setLimit(48)
-          }}
-        >
-          <option value="">全部目录</option>
-          {folders.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.path}
-            </option>
-          ))}
-        </select>
         <IconButton label="刷新影视库" onClick={() => void reload()}>
           <RefreshCw size={17} className={q.isFetching ? 'spin' : ''} />
         </IconButton>
-        {!!folders.length && (
-          <IconButton label="管理目录" onClick={() => setManage(true)}>
-            <Settings2 size={18} />
-          </IconButton>
-        )}
-        <button className="button primary" onClick={() => setEditor(blank)}>
+        <IconButton label="管理媒体库" onClick={() => setManage(true)}>
+          <Settings2 size={18} />
+        </IconButton>
+        <button className="button primary" aria-label="添加文件夹" onClick={() => setEditor(blank)}>
           <Plus size={17} />
-          添加文件夹
+          <span>添加文件夹</span>
         </button>
       </div>
-      {loading ? (
+    </div>
+  )
+  function card(s: Show, wide = false, individual = false, history = false) {
+    return (
+      <FilmCard
+        key={s.key}
+        account={account}
+        show={s}
+        open={open}
+        play={play}
+        wide={wide}
+        individual={individual}
+        recent={history}
+      />
+    )
+  }
+  const home = mode === 'home'
+  return (
+    <div className="scroll-page cinema" ref={top}>
+      {q.isLoading ? (
         <Loading />
       ) : q.error ? (
         <ErrorState error={q.error} retry={() => void q.refetch()} />
@@ -667,130 +436,180 @@ export default function CinemaPage({ account }: { account: string }) {
               <Clapperboard size={52} />
             </span>
             <h2>创建你的影视库</h2>
-            <p>选择已管理的文件夹，自动整理电影和剧集。</p>
+            <p>从「我的文件」选择电影或剧集文件夹。</p>
             <button className="button primary" onClick={() => setEditor(blank)}>
               <FolderPlus size={17} />
-              选择文件夹
+              添加文件夹
             </button>
           </div>
         </div>
+      ) : detail ? (
+        selected && chosen ? (
+          <Detail
+            key={selected.key}
+            show={selected}
+            video={chosen}
+            account={account}
+            back={back}
+            play={play}
+            select={open}
+            match={setMatch}
+            collection={folders.find((f) => f.id === chosen.folder)}
+            openLibrary={() => browse('all', chosen.folder, true)}
+          />
+        ) : (
+          <EmptyState icon={Film} title="这部影片已不在影视库中">
+            <button className="button secondary" onClick={back}>
+              返回影视库
+            </button>
+          </EmptyState>
+        )
       ) : (
         <>
-          <nav className="cinema-tabs">
-            {(Object.keys(tabs) as Tab[]).map((t) => (
-              <button
-                key={t}
-                aria-pressed={mode === t}
-                onClick={() => {
-                  if (t === 'home') setSearch('')
-                  changeTab(t)
-                }}
-              >
-                {tabs[t]}
-              </button>
-            ))}
-          </nav>
+          {controls}
           {offline && (
             <button className="cinema-link" onClick={() => void reload()}>
-              <WifiOff size={14} />
+              <WifiOff size={15} />
               部分资料暂时不可用 · 重试
             </button>
           )}
-          {hero && (
-            <motion.section
-              key={hero.id}
+          {home ? (
+            <motion.div
+              className="cinema-home"
               initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
-              className="cinema-hero"
+              transition={{ duration: 0.24 }}
             >
-              <Cover video={hero} account={account} />
-              <div className="cinema-hero-copy">
-                <div className="cinema-kicker">
-                  {ongoing.length ? (
-                    <>
-                      <History size={16} />
-                      接着看
-                    </>
-                  ) : (
-                    <>
-                      <Clapperboard size={16} />
-                      最近添加
-                    </>
+              {libraries.length > 0 ? (
+                <Shelf kind="library" title="我的媒体库" count={libraries.length}>
+                  {libraries.map(({ folder: f, shows }, i) => (
+                    <LibraryTile
+                      key={f.id}
+                      collection={f}
+                      shows={shows}
+                      account={account}
+                      index={i}
+                      open={() => browse('all', f.id)}
+                    />
+                  ))}
+                </Shelf>
+              ) : (
+                <EmptyState icon={LibraryBig} title="媒体库中的目录已不可用">
+                  <button className="button secondary" onClick={() => setManage(true)}>
+                    管理媒体库
+                  </button>
+                </EmptyState>
+              )}
+              {!!resume.length && (
+                <Shelf kind="wide" title="继续观看" count={rows.continue.length} more={() => browse('continue')}>
+                  {resume.map((s) => card(s, true, true))}
+                </Shelf>
+              )}
+              {!!upcoming.length && (
+                <Shelf kind="wide" title="接下来播放" count={rows.next.length} more={() => browse('next')}>
+                  {upcoming.map((s) => card(s, true, true))}
+                </Shelf>
+              )}
+              {libraries.map(({ folder: f, shows }) =>
+                shows.length ? (
+                  <Shelf
+                    key={f.id}
+                    title={`最近添加 · ${libraryName(f)}`}
+                    count={shows.length}
+                    more={() => browse('all', f.id)}
+                  >
+                    {shows.slice(0, homeLimit).map((s) => card(s))}
+                  </Shelf>
+                ) : null,
+              )}
+              {!!recent.length && (
+                <Shelf kind="wide" title="最近播放" count={rows.recent.length} more={() => browse('recent')}>
+                  {recent.map((s) => card(s, true, true, true))}
+                </Shelf>
+              )}
+              {!shows.length && !!libraries.length && <EmptyState icon={Film} title="已添加的目录中还没有视频" />}
+            </motion.div>
+          ) : (
+            <section className="cinema-results">
+              <div className="cinema-section-head result-header">
+                <IconButton label="返回影视库首页" onClick={() => browse('home')}>
+                  <ArrowLeft size={18} />
+                </IconButton>
+                <h2 title={collection?.path}>
+                  {collection ? libraryName(collection) : search && mode === 'all' ? '搜索结果' : sections[mode]}
+                </h2>
+                <span className="cinema-count">{list.length}</span>
+                <div className="cinema-filters">
+                  {collection && (
+                    <select aria-label="媒体类型" value={mode} onChange={(e) => filter('section', e.target.value)}>
+                      <option value="all">全部类型</option>
+                      <option value="movies">电影</option>
+                      <option value="series">剧集</option>
+                    </select>
+                  )}
+                  {!orderedByTime && mode !== 'watched' && (
+                    <select aria-label="观看状态" value={watch} onChange={(e) => filter('status', e.target.value)}>
+                      <option value="">全部状态</option>
+                      <option value="unwatched">未看完</option>
+                      <option value="watched">已看完</option>
+                    </select>
+                  )}
+                  {!orderedByTime && (
+                    <select aria-label="影片排序" value={order} onChange={(e) => filter('sort', e.target.value)}>
+                      <option value="new">最近添加</option>
+                      <option value="name">片名排序</option>
+                      <option value="year">上映年份</option>
+                      <option value="rating">评分最高</option>
+                    </select>
+                  )}
+                  {collection && (
+                    <IconButton label="媒体库设置" onClick={() => setEditor(collection)}>
+                      <Settings2 size={17} />
+                    </IconButton>
                   )}
                 </div>
-                <h2>{displayName(hero)}</h2>
-                <div className="cinema-meta">
-                  {hero.metadata?.date?.slice(0, 4) || hero.year} {hero.series ? episode(hero) : '电影'}{' '}
-                  {hero.position > 0 && progressLabel(hero)}{' '}
-                  {!!hero.metadata?.score && (
-                    <span>
-                      <Star size={14} fill="currentColor" />
-                      {hero.metadata.score.toFixed(1)}
-                    </span>
-                  )}{' '}
-                  {hero.metadata && <FilmSource film={hero.metadata} />}
-                </div>
-                {hero.metadata?.summary && <p>{hero.metadata.summary}</p>}
-                <div className="cinema-actions">
-                  <button className="button primary" onClick={() => play(hero)}>
-                    <Play size={16} fill="currentColor" />
-                    {playLabel(hero)}
-                  </button>
-                  <button className="button secondary" onClick={() => setDetail(hero.id)}>
-                    <Info size={16} />
-                    {hero.series ? '详情与选集' : '影片详情'}
-                  </button>
-                </div>
               </div>
-            </motion.section>
+              {!visible.length ? (
+                <EmptyState
+                  icon={search ? Search : LibraryBig}
+                  title={
+                    search
+                      ? '没有匹配的影片'
+                      : folder && !collection
+                        ? '媒体库已移除'
+                        : mode === 'favorites'
+                          ? '还没有收藏影片或单集'
+                          : mode === 'recent'
+                            ? '还没有播放记录'
+                            : '暂无相关影片'
+                  }
+                />
+              ) : (
+                <div className={`cinema-grid${orderedByTime ? ' landscape' : ''}`}>
+                  {visible.map((s) => card(s, orderedByTime, individual, mode === 'recent'))}
+                </div>
+              )}
+              {list.length > limit && (
+                <button className="button secondary cinema-more" onClick={() => setLimit((v) => v + 48)}>
+                  显示更多 · 剩余 {list.length - limit}
+                </button>
+              )}
+            </section>
           )}
-          {mode === 'home' && rail('继续观看', ongoing, 'continue')}
-          {mode === 'home' && rail('最近播放', recent, 'recent')}
-          <section>
-            <div className="cinema-section-head">
-              <h2>
-                {mode === 'home' ? '最近添加' : tabs[mode]} <small>{list.length}</small>
-              </h2>
-              {pending && (
-                <span className="cinema-link">
-                  <LoaderCircle className="spin" size={14} />
-                  匹配资料
-                </span>
-              )}
-              {mode !== 'continue' && mode !== 'recent' && mode !== 'home' && (
-                <select value={order} aria-label="影片排序" onChange={(e) => setOrder(e.target.value)}>
-                  <option value="new">最新添加</option>
-                  <option value="name">片名排序</option>
-                </select>
-              )}
-            </div>
-            {!list.length ? (
-              <EmptyState
-                icon={search ? Search : mode === 'recent' ? Clock3 : LibraryBig}
-                title={search ? '没有匹配的影片' : !shows.length ? '该目录下暂无视频' : '暂无相关记录'}
-              />
-            ) : (
-              <div className="cinema-grid">{visible.map((s) => card(s))}</div>
-            )}
-            {list.length > limit && (
-              <button className="button secondary cinema-more" onClick={() => setLimit((v) => v + 48)}>
-                显示更多 · 剩余 {list.length - limit}
-              </button>
-            )}
-          </section>
         </>
       )}
       {manage && (
-        <Modal open title="管理影视目录" onClose={() => setManage(false)}>
+        <Modal open title="管理媒体库" onClose={() => setManage(false)}>
           <div className="modal-body">
             {folders.map((f) => (
               <div key={f.id} className="cinema-option">
                 <Folder size={20} />
                 <span>
-                  <strong>{f.path}</strong>
+                  <strong>{f.path === '/' ? '我的文件' : f.path}</strong>
                   <small>
                     {kinds[f.kind]} · {f.inactive ? '目录已删除' : f.online ? '联网优先' : '仅本地'} ·{' '}
-                    {data?.items.filter((v) => v.folder === f.id).length} 个视频
+                    {libraries.find((l) => l.folder.id === f.id)?.shows.reduce((n, s) => n + s.videos.length, 0) || 0}{' '}
+                    个视频
                   </small>
                 </span>
                 <IconButton label="修改目录设置" onClick={() => setEditor(f)}>
@@ -811,9 +630,7 @@ export default function CinemaPage({ account }: { account: string }) {
           done={() => {
             setEditor(null)
             setManage(false)
-            setFolder('')
-            setSearch('')
-            changeTab('home')
+            if (!editor.path) browse('home', '', true)
             void reload()
           }}
         />
@@ -821,18 +638,6 @@ export default function CinemaPage({ account }: { account: string }) {
       <Confirm open={!!remove} title="移出影视库？" label="移出" onClose={() => setRemove(null)} confirm={removeFolder}>
         <p>{remove?.path} 下的原文件和播放记录都会保留。</p>
       </Confirm>
-      {selected && (
-        <Detail
-          key={detail}
-          initialID={detail}
-          show={selected}
-          online={!!folders.find((f) => f.id === selected.current.folder)?.online}
-          account={account}
-          close={() => setDetail('')}
-          play={play}
-          match={setMatch}
-        />
-      )}
       {match && (
         <MatchEditor
           video={match}
@@ -848,14 +653,18 @@ export default function CinemaPage({ account }: { account: string }) {
           key={account + ':' + player.id}
           account={account}
           file={player}
+          autoPlay
+          fromStart={fromStart}
           onClose={() => setPlayer(null)}
           next={
             next
               ? {
+                  id: next.id,
                   name: next.name,
+                  available: canWatch(next),
                   open: () => {
                     setPlayer(null)
-                    if (detail) setDetail(next.id)
+                    if (detail) open(next)
                     play(next)
                   },
                 }

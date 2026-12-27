@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { clockTime, coverSource, groupShows, playLabel, progress, progressLabel, nextEpisode } from '../src/cinemaModel.ts'
+import {
+  canWatch,
+  clockTime,
+  coverSource,
+  groupShows,
+  playLabel,
+  progress,
+  progressLabel,
+  nextEpisode,
+  viewingRows,
+  browseShows,
+  libraryName,
+  seasonLabel,
+} from '../src/cinemaModel.ts'
 import { applyScale, readScale } from '../src/scale.ts'
 
 const video = (id, season, episode, extra = {}) => ({
@@ -76,4 +89,97 @@ test('界面比例默认 90%，可恢复为 100%，异常值回退到默认比�
   assert.equal(readScale(), 100)
   values.set('vault-zoom', '5')
   assert.equal(readScale(), 90)
+})
+
+test('首页把未完视频、下一集和最近播放分开，下一集可以跨季', () => {
+  const shows = groupShows([
+    video('1', 1, 1, { watched: true, played_at: 15 }),
+    video('2', 1, 2, { position: 23, played_at: 40 }),
+    video('3', 1, 3),
+    video('4', 1, 1, { group: 'b', watched: true, played_at: 50 }),
+    video('5', 2, 1, { group: 'b' }),
+    video('6', 1, 1, { group: 'c', series: false, position: 9, played_at: 60 }),
+    video('7', 1, 1, { group: 'd', series: false, watched: true, played_at: 70 }),
+  ])
+  const rows = viewingRows(shows)
+  const ids = (items) => items.map((s) => s.current.id)
+  assert.deepEqual(ids(rows.continue), ['6', '2'])
+  assert.deepEqual(ids(rows.next), ['5'])
+  assert.deepEqual(ids(rows.recent), ['7', '6', '4', '2', '1'])
+  assert.equal(nextEpisode(shows, rows.recent[2].current).id, '5')
+})
+
+test('未开始、看完最后一集、手动标记和重看都不会误报下一集', () => {
+  const shows = groupShows([
+    video('1', 1, 1),
+    video('2', 1, 2, { watched: true, played_at: 12 }),
+    video('3', 1, 1, { group: 'untouched' }),
+    video('4', 1, 1, { group: 'manual', watched: true }),
+    video('5', 1, 2, { group: 'manual' }),
+    video('6', 1, 1, { group: 'again', position: 19, played_at: 4 }),
+    video('7', 1, 2, { group: 'again', watched: true, played_at: 8 }),
+    video('8', 1, 3, { group: 'again' }),
+  ])
+  const rows = viewingRows(shows)
+  assert.deepEqual(
+    rows.next.map((s) => s.current.id),
+    ['5'],
+  )
+  assert.deepEqual(
+    rows.continue.map((s) => s.current.id),
+    ['6'],
+  )
+  assert.ok(rows.recent.every((s) => s.current.group !== 'manual'))
+})
+
+test('收藏保留到单集，搜索文件名可定位该集，筛选与排序不改变播放顺序', () => {
+  const shows = groupShows([
+    video('a1', 1, 1, { name: '晨光 01', favorite: true }),
+    video('a2', 1, 2, { name: '晨光 02' }),
+    video('b', 1, 1, {
+      group: 'b',
+      series: false,
+      watched: true,
+      created: 90,
+      metadata: { name: '夜色', original: 'Night', score: 8, date: '2022-03-02' },
+    }),
+    video('c', 1, 1, { group: 'c', series: false, year: '2025', metadata: { score: 9 } }),
+  ])
+  const rows = viewingRows(shows)
+  assert.deepEqual(
+    rows.favorites.map((s) => s.current.id),
+    ['a1'],
+  )
+  assert.equal(browseShows(rows.favorites, 'favorites', '02', 'new', '').length, 0)
+  assert.equal(browseShows(shows, 'series', '02', 'new', '')[0].current.id, 'a2')
+  assert.equal(browseShows(shows, 'movies', 'night', 'name', '')[0].current.id, 'b')
+  assert.equal(browseShows(shows, 'all', '', 'year', '')[0].current.id, 'c')
+  assert.equal(browseShows(shows, 'all', '', 'rating', '')[0].current.id, 'c')
+  assert.equal(browseShows(shows, 'all', '', 'new', 'watched')[0].current.id, 'b')
+  assert.deepEqual(
+    browseShows(shows, 'movies', '', 'new', 'unwatched').map((s) => s.current.id),
+    ['c'],
+  )
+  assert.equal(shows[0].current.id, 'a1')
+  assert.equal(libraryName({ path: '/家人/电影' }), '电影')
+  assert.equal(libraryName({ path: '/' }), '我的文件')
+  assert.equal(seasonLabel(0), '特别篇')
+})
+
+test('连播只检查紧邻的下一集，不跳过缺失文件，也不启动恢复和传输任务', () => {
+  const current = video('first', 1, 1)
+  const third = video('third', 1, 3)
+  for (const extra of [
+    { state: 'missing' },
+    { remote_id: '' },
+    { state: 'unbound' },
+    { state: 'conflict' },
+    { transfer: { job_id: 'pending' } },
+  ]) {
+    const second = video('second', 1, 2, extra)
+    const next = nextEpisode(groupShows([current, second, third]), current)
+    assert.equal(next, second)
+    assert.equal(canWatch(next), false)
+  }
+  assert.equal(canWatch(third), true)
 })

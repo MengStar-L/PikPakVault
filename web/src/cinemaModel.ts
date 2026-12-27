@@ -30,7 +30,15 @@ export type Video = FileNode & {
 }
 export type Library = { account_id: string; folders: Collection[]; items: Video[]; metadata: Record<string, FilmInfo> }
 
-export type Show = { key: string; videos: Video[]; current: Video; last?: Video; finished: boolean; created: number }
+export type Show = {
+  key: string
+  videos: Video[]
+  current: Video
+  last?: Video
+  next?: Video
+  finished: boolean
+  created: number
+}
 export function groupShows(items: Video[]): Show[] {
   const groups = new Map<string, Video[]>()
   for (const video of items) {
@@ -41,17 +49,37 @@ export function groupShows(items: Video[]): Show[] {
   return Array.from(groups, ([key, videos]) => {
     videos.sort(
       (a, b) =>
-        a.season - b.season || (a.episode || 0) - (b.episode || 0) || a.name.localeCompare(b.name, 'zh', { numeric: true }),
+        (a.season || 0) - (b.season || 0) ||
+        (a.episode || 0) - (b.episode || 0) ||
+        a.name.localeCompare(b.name, 'zh', { numeric: true }),
     )
     const last = videos.reduce<Video | undefined>(
       (latest, v) => (v.played_at && v.played_at > (latest?.played_at || 0) ? v : latest),
       undefined,
     )
-    const next = last?.watched ? videos.slice(videos.indexOf(last) + 1).find((v) => !v.watched) : undefined
     const first = videos.find((v) => !v.watched)
-    const current =
-      last && !last.watched ? last : next || videos.find((v) => !v.watched && v.position > 0) || first || videos[0]
-    return { key, videos, current, last, finished: !first, created: videos.reduce((n, v) => Math.max(n, v.created), 0) }
+    const unfinished = videos.reduce<Video | undefined>(
+      (latest, v) =>
+        !v.watched && v.position > 0 && (!latest || (v.played_at || 0) > (latest.played_at || 0)) ? v : latest,
+      undefined,
+    )
+    // Only advance forward from a completed episode. Don't suggest an older
+    // skipped episode after the finale. Manually watched items have no play date.
+    const anchor = last?.watched ? last : !last ? videos.find((v) => v.watched) : undefined
+    const next =
+      videos[0].series && anchor && !unfinished
+        ? videos.slice(videos.indexOf(anchor) + 1).find((v) => !v.watched)
+        : undefined
+    const current = unfinished || next || (last && !last.watched ? last : first) || videos[0]
+    return {
+      key,
+      videos,
+      current,
+      last,
+      next,
+      finished: !first,
+      created: videos.reduce((n, v) => Math.max(n, v.created), 0),
+    }
   })
 }
 
@@ -72,7 +100,7 @@ export function progressLabel(v: Video) {
   return v.duration ? clockTime(v.duration) : v.played_at ? '已播放' : '未观看'
 }
 export function episode(v: Video) {
-  return v.series ? (v.episode ? `第 ${v.season} 季 · 第 ${v.episode} 集` : v.name) : ''
+  return v.series ? (v.episode ? `${seasonLabel(v.season)} · 第 ${v.episode} 集` : v.name) : ''
 }
 export function displayName(v: Video) {
   return v.metadata?.name || v.title || v.name
@@ -98,4 +126,70 @@ export function coverSource(poster: string | undefined, matched: boolean, fallba
   if (poster && !errors.includes(poster)) return poster
   if (!matched || errors.includes(fallback)) return ''
   return fallback
+}
+
+export function seasonLabel(season: number) {
+  return season ? `第 ${season} 季` : '特别篇'
+}
+
+export const sections = {
+  home: '首页',
+  all: '全部影片',
+  movies: '电影',
+  series: '剧集',
+  favorites: '收藏',
+  recent: '最近播放',
+  continue: '继续观看',
+  next: '接下来播放',
+  watched: '已看完',
+}
+export type Section = keyof typeof sections
+
+export function viewingRows(shows: Show[]) {
+  const byPlay = (a: Show, b: Show) => (b.current.played_at || 0) - (a.current.played_at || 0)
+  return {
+    continue: shows.filter((s) => !s.current.watched && s.current.position > 0).sort(byPlay),
+    next: shows
+      .filter((s) => s.next)
+      .sort((a, b) => (b.last?.played_at || 0) - (a.last?.played_at || 0) || b.created - a.created),
+    recent: shows
+      .flatMap((s) => s.videos.filter((v) => v.played_at).map((v) => ({ ...s, key: v.id, current: v })))
+      .sort(byPlay),
+    favorites: shows.flatMap((s) => s.videos.filter((v) => v.favorite).map((v) => ({ ...s, key: v.id, current: v }))),
+  }
+}
+
+export function browseShows(shows: Show[], section: Section, query: string, order: string, watch: string) {
+  const needle = query.trim().toLowerCase()
+  const individual = section === 'recent' || section === 'favorites' || section === 'continue' || section === 'next'
+  const matches = (v: Video) =>
+    [v.title, v.name, v.metadata?.name, v.metadata?.original].some((name) => name?.toLowerCase().includes(needle))
+  const results: Show[] = []
+  for (const show of shows) {
+    if ((section === 'movies' && show.current.series) || (section === 'series' && !show.current.series)) continue
+    const complete = individual ? show.current.watched : show.finished
+    if (((section === 'watched' || watch === 'watched') && !complete) || (watch === 'unwatched' && complete)) continue
+    if (needle && !matches(show.current)) {
+      const hit = !individual && show.videos.find(matches)
+      if (!hit) continue
+      results.push({ ...show, current: hit })
+    } else results.push(show)
+  }
+  if (section === 'next' || section === 'continue' || section === 'recent') return results
+  const year = (s: Show) => Number(s.current.metadata?.date?.slice(0, 4) || s.current.year) || 0
+  const created = (s: Show) => (individual ? s.current.created : s.created)
+  switch (order) {
+    case 'name':
+      return results.sort((a, b) => displayName(a.current).localeCompare(displayName(b.current), 'zh', { numeric: true }))
+    case 'year':
+      return results.sort((a, b) => year(b) - year(a))
+    case 'rating':
+      return results.sort((a, b) => (b.current.metadata?.score || 0) - (a.current.metadata?.score || 0))
+    default:
+      return results.sort((a, b) => created(b) - created(a))
+  }
+}
+
+export function libraryName(collection: Collection) {
+  return collection.path.split('/').filter(Boolean).at(-1) || '我的文件'
 }

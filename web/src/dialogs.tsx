@@ -119,12 +119,16 @@ export function MediaViewer({
   file,
   onClose,
   next,
+  autoPlay = false,
+  fromStart = false,
   account,
 }: {
   account: string
   file: FileNode | null
   onClose: () => void
-  next?: { name: string; open: () => void }
+  autoPlay?: boolean
+  fromStart?: boolean
+  next?: { id: string; name: string; open: () => void; available: boolean }
 }) {
   const potplayer = usePotPlayer(file?.id, account)
   const [generation, setGeneration] = useState(0)
@@ -147,7 +151,36 @@ export function MediaViewer({
   const player = useRef<MediaPlayerInstance>(null)
   const playback = usePlaybackProgress(file?.id, player)
   const resumed = useRef(false)
-  const resumeAt = useRef<number | null>(null)
+  const resumeAt = useRef<number | null>(fromStart ? 0 : null)
+  const [continuous, setContinuous] = useState(() => {
+    try {
+      return localStorage.getItem('vault-continuous') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [countdown, setCountdown] = useState<number | null>(null)
+  const scheduled = useRef<string | undefined>(undefined)
+  const upcoming = useRef(next)
+  useEffect(() => {
+    upcoming.current = next
+  }, [next])
+  useEffect(() => {
+    if (countdown === null) return
+    if (!continuous || !next?.available || next.id !== scheduled.current) {
+      setCountdown(null)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (countdown > 1) setCountdown(countdown - 1)
+      else {
+        setCountdown(null)
+        const target = upcoming.current
+        if (target?.available && scheduled.current === target.id) target.open()
+      }
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [countdown, continuous, next?.id, next?.available])
   const refreshes = useRef(0)
   const type = file ? fileType(file) : 'document'
   const current = q.data && playbackOption(q.data.options, quality, type === 'video' ? preference : 'original')
@@ -177,6 +210,7 @@ export function MediaViewer({
     resumed.current = true
   }
   function remember() {
+    setCountdown(null)
     if (player.current && resumed.current) resumeAt.current = player.current.currentTime
     resumed.current = false
     setError('')
@@ -313,15 +347,25 @@ export function MediaViewer({
               ref={player}
               src={source}
               load="eager"
-              preload="metadata"
+              autoPlay={autoPlay}
+              preload={autoPlay ? 'auto' : 'metadata'}
               onProviderChange={(provider) => {
                 if (isHLSProvider(provider)) provider.library = () => import('hls.js')
               }}
               title={file?.name}
               playsInline
-              onPlaying={playback.playing}
+              onPlaying={() => {
+                setCountdown(null)
+                playback.playing()
+              }}
               onPause={playback.pause}
-              onEnded={playback.ended}
+              onEnded={() => {
+                playback.ended()
+                if (continuous && next?.available) {
+                  scheduled.current = next.id
+                  setCountdown(8)
+                }
+              }}
               onLoadedMetadata={resume}
               onCanPlay={resume}
               onTimeUpdate={(detail) => playback.tick(detail.currentTime)}
@@ -332,6 +376,29 @@ export function MediaViewer({
                 <DefaultAudioLayout icons={defaultLayoutIcons} />
               ) : (
                 <DefaultVideoLayout icons={defaultLayoutIcons} />
+              )}
+              {countdown !== null && next?.available && scheduled.current === next.id && (
+                <div
+                  className="cinema-countdown"
+                  role="status"
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div>
+                    <strong>{countdown} 秒后播放下一集</strong>
+                    <small title={next.name}>{next.name}</small>
+                  </div>
+                  <button onClick={() => setCountdown(null)}>取消</button>
+                  <button
+                    className="button primary small"
+                    onClick={() => {
+                      setCountdown(null)
+                      next.open()
+                    }}
+                  >
+                    立即播放
+                  </button>
+                </div>
               )}
             </MediaPlayer>
             {error && (
@@ -383,17 +450,35 @@ export function MediaViewer({
           {file?.mime || file?.name.split('.').at(-1)?.toUpperCase()}
         </span>
         {next && (
-          <button
-            type="button"
-            className="cinema-next"
-            title={next.name}
-            onClick={() => {
-              playback.pause()
-              next.open()
-            }}
-          >
-            下一集 <ArrowRight size={14} />
-          </button>
+          <div className="cinema-playback-tools">
+            <label title="仅在本机生效">
+              <input
+                type="checkbox"
+                checked={continuous}
+                onChange={(e) => {
+                  setContinuous(e.target.checked)
+                  if (!e.target.checked) setCountdown(null)
+                  try {
+                    localStorage.setItem('vault-continuous', e.target.checked ? '1' : '0')
+                  } catch {
+                    toast.info('本次设置仅在当前播放器内生效')
+                  }
+                }}
+              />
+              自动连播
+            </label>
+            <button
+              type="button"
+              className="cinema-next"
+              title={next.name}
+              onClick={() => {
+                playback.pause()
+                next.open()
+              }}
+            >
+              下一集 <ArrowRight size={14} />
+            </button>
+          </div>
         )}
         <span>{proxy ? '文件流量经过你的服务器' : '文件流量直接来自 PikPak'}</span>
       </div>
