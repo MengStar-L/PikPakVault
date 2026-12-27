@@ -60,6 +60,7 @@ func TestAccountSwitchAdoptsTransferredRootAndScansEveryFile(t *testing.T) {
 	before, _ = a.Store.AllNodes("a")
 	// Extra cloud content must be scanned but never imported or changed.
 	extra, _ := second.Mkdir(context.Background(), root, "自己保存的内容")
+	second.files["external"] = pikpak.File{ID: "external", ParentID: extra.ID, Name: "直接上传.mp4", Kind: "drive#file", Phase: "PHASE_TYPE_COMPLETE"}
 	second.calls = map[string]int{}
 	remoteBefore := jsonText(second.files)
 	scan := activateTransferredAccount(t, a)
@@ -100,6 +101,44 @@ func TestAccountSwitchAdoptsTransferredRootAndScansEveryFile(t *testing.T) {
 			t.Fatal("already transferred files were restored again", method, second.calls)
 		}
 	}
+}
+
+func TestLegacyCloudAdoptionCannotResume(t *testing.T) {
+	a, _ := testApp(t)
+	legacy := retryFixtureJob(t, a, "a", "adopt", "running", JobData{})
+	finished := retryFixtureJob(t, a, "a", "adopt", "completed", JobData{})
+	scan := retryFixtureJob(t, a, "a", "scan", "queued", JobData{})
+	check := func(s *Store, scanState string) {
+		t.Helper()
+		for id, want := range map[string]string{legacy.ID: "cancelled", finished.ID: "completed", scan.ID: scanState} {
+			if j, err := s.Job(id); err != nil || j.State != want {
+				t.Fatalf("job %s: got %q, want %q, err=%v", id, j.State, want, err)
+			}
+		}
+	}
+	dst, _ := testApp(t)
+	if err := replaceData(dst.Store, a.Store); err != nil {
+		t.Fatal(err)
+	}
+	check(dst.Store, "paused")
+	if err := a.Store.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(a.Store.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	check(s, "queued")
+	restarted := NewApp(s)
+	sessionForTest(t, restarted)
+	h := restarted.Handler(nil)
+	for path, want := range map[string]int{"/api/v1/cloud/adopt": 404, "/api/v1/jobs/" + legacy.ID + "/retry": 409} {
+		if w := request(t, h, "POST", path, map[string]any{}, "test-csrf"); w.Code != want {
+			t.Fatalf("%s: got %d, want %d", path, w.Code, want)
+		}
+	}
+	check(s, "queued")
 }
 
 func TestTransferredScanDistinguishesMissingConflictingAndIncompleteFiles(t *testing.T) {

@@ -345,8 +345,6 @@ func (a *App) Execute(ctx context.Context, j *Job) {
 				e = a.prepareRoot(ctx, c, j.AccountID)
 			case "scan":
 				e = a.scan(ctx, c, j)
-			case "adopt":
-				e = a.adoptCloud(ctx, c, j, &d)
 			case "cleanup":
 				e = a.cleanup(ctx, c, j, &d)
 			case "import":

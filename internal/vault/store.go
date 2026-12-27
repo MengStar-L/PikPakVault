@@ -88,6 +88,10 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err = db.Exec(retireCloudAdoption, now()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	_ = os.Chmod(path, 0600)
 	if s.Get("instance") == "" {
 		if err = s.Set("instance", ID()); err != nil {
@@ -107,6 +111,12 @@ func Open(dir string) (*Store, error) {
 	}
 	return s, nil
 }
+
+// v0.3.16 allowed explicit import of unrelated cloud items. Retire unfinished
+// requests on upgrade and backup import, preserving history and existing files.
+const retireCloudAdoption = `UPDATE jobs SET state='cancelled',next_run=0,updated=?,
+	message='已取消旧版接管任务，现仅核对资源库已有记录'
+	WHERE kind='adopt' AND state NOT IN ('completed','cancelled')`
 
 const schema = `
 PRAGMA journal_mode=WAL;

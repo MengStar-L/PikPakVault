@@ -458,6 +458,9 @@ func replaceData(dst, src *Store) error {
 	if _, e = tx.Exec(`UPDATE jobs SET state='paused',message='数据已导入，请核对账号后手动继续任务' WHERE state IN ('queued','running','waiting','retry')`); e != nil {
 		return e
 	}
+	if _, e = tx.Exec(retireCloudAdoption, now()); e != nil {
+		return e
+	}
 	if _, e = tx.Exec(`INSERT INTO settings(key,value) VALUES('import_review_required','true') ON CONFLICT(key) DO UPDATE SET value='true'`); e != nil {
 		return e
 	}
