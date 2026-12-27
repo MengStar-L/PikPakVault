@@ -2,16 +2,17 @@ import type { ReactNode, ComponentType } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { X, Folder, Cloud, LoaderCircle, FileText, Film, Image, Music2, Archive, ShieldCheck } from 'lucide-react'
+import { X, Folder, LoaderCircle, FileText, Film, Image, Music2, Archive, ShieldCheck } from 'lucide-react'
 import { fileType, stateLabels } from './api'
 import type { FileNode } from './api'
 
-export function Logo({ small = false }: { small?: boolean }) { return <div className={'brand' + (small ? ' small' : '')}><span className="brand-mark"><Cloud size={23} strokeWidth={2.1}/><i/></span><span>PikPak<span className="brand-vault">Vault</span></span></div> }
-export function IconButton({ label, children, onClick, active, className = '', disabled = false }: {label: string;children: ReactNode;onClick?: () => void;active?: boolean;className?: string;disabled?: boolean}) { return <Tooltip.Provider delayDuration={350}><Tooltip.Root><Tooltip.Trigger asChild><button type="button" aria-label={label} disabled={disabled} onClick={onClick} className={`icon-button ${active ? 'active' : ''} ${className}`}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={7} className="tooltip">{label}</Tooltip.Content></Tooltip.Portal></Tooltip.Root></Tooltip.Provider> }
+export function Logo({ small = false }: { small?: boolean }) { return <div className={'brand' + (small ? ' small' : '')}><img className="brand-mark" src="/favicon.svg" width="36" height="36" alt=""/><span>PikPak<span className="brand-vault">Vault</span></span></div> }
+export function IconButton({ label, children, onClick, active, className = '', disabled = false }: {label: string;children: ReactNode;onClick?: () => void;active?: boolean;className?: string;disabled?: boolean}) { return <Tooltip.Provider delayDuration={350}><Tooltip.Root><Tooltip.Trigger asChild><button type="button" aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick} className={`icon-button ${active ? 'active' : ''} ${className}`}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={7} className="tooltip">{label}</Tooltip.Content></Tooltip.Portal></Tooltip.Root></Tooltip.Provider> }
 export function Modal({ open, onClose, title, subtitle, children, wide = false, drawer = false, className = '' }: {open: boolean;onClose: () => void;title: string;subtitle?: string;children: ReactNode;wide?: boolean;drawer?: boolean;className?: string}) {
   const reduce=useReducedMotion();
-  const initial=reduce?{opacity:0}:drawer?{x:48,opacity:.4}:{y:18,opacity:0,scale:.965};
-  const exit=reduce?{opacity:0}:drawer?{x:32,opacity:0}:{y:8,opacity:0,scale:.98};
+  const leftDrawer=className==='mobile-nav-modal'
+  const initial=reduce?{opacity:0}:leftDrawer?{x:-72,opacity:.4}:drawer?{x:48,opacity:.4}:{y:18,opacity:0,scale:.965};
+  const exit=reduce?{opacity:0}:leftDrawer?{x:-48,opacity:0}:drawer?{x:32,opacity:0}:{y:8,opacity:0,scale:.98};
   return <Dialog.Root open={open} onOpenChange={v=>!v&&onClose()}><AnimatePresence>{open&&<Dialog.Portal forceMount>
     <Dialog.Overlay forceMount asChild><motion.div className="modal-overlay" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reduce?.08:.2}}/></Dialog.Overlay>
     <Dialog.Content forceMount asChild aria-describedby={undefined} onEscapeKeyDown={event=>{if(event.target instanceof Element && event.target.closest('[data-modal-escape-boundary]'))event.preventDefault()}}><motion.div className={`modal ${wide?'wide':''} ${drawer?'drawer':''} ${className}`} initial={initial} animate={{x:0,y:0,opacity:1,scale:1}} exit={{...exit,transition:{duration:reduce?.08:.16}}} transition={{duration:reduce?.08:drawer?.34:.28,ease:[.16,1,.3,1]}}>

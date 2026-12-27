@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { motion } from 'motion/react'
+import { LayoutGroup, motion } from 'motion/react'
+import { Landscape } from './Landscape'
 import { toast } from 'sonner'
-import { FolderClosed, Clock3, Star, Film, Image, Music2, FileText, ArrowDownToLine, Trash2, ShieldCheck, Settings2, UsersRound, Plus, Menu, ChevronsUpDown, ArrowUpRight, LockKeyhole, KeyRound, ArrowRight, Cloud, Sparkles, LogOut, Check, LoaderCircle, HardDrive, Rss } from 'lucide-react'
+import { FolderClosed, Clock3, Star, Film, Image, Music2, FileText, ArrowDownToLine, Trash2, ShieldCheck, Settings2, UsersRound, Plus, Menu, ChevronsUpDown, ArrowUpRight, LockKeyhole, KeyRound, ArrowRight, Cloud, LogOut, LoaderCircle, Rss, PanelLeftClose, PanelLeftOpen, Eye, EyeOff } from 'lucide-react'
 import { api, bytes, setCsrf } from './api'
 import type { Summary } from './api'
 import { AccountHealthAlert, accountIssue, useAccounts } from './AccountHealth'
@@ -33,23 +34,158 @@ export default function App(){
 }
 function Login({configured,onLogin}:{configured:boolean;onLogin:()=>void}){
   const location=useLocation();const navigate=useNavigate();
+  const [reveal,setReveal]=useState(false)
   const [password,setPassword]=useState('');const [token,setToken]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');
   async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{const v=await api<{csrf:string}>(configured?'/auth/login':'/auth/setup',configured?{password}:{password,token});setCsrf(v.csrf);onLogin();if(location.pathname==='/account-verification')navigate('/accounts',{replace:true})}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
-  return <div className="login-page"><div className="login-top"><Logo/><span className="private-label"><LockKeyhole size={13}/> PRIVATE CLOUD, YOURS TO KEEP</span></div><main className="login-main"><section className="login-intro"><motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:.6}}><span className="eyebrow">A HOME FOR YOUR FINDS</span><h1>好内容，<br/>值得<span>一直收藏。</span></h1><p>把发现的世界，放进自己的云端。<br/>保存、整理、重拾，每一份热爱都有迹可循。</p></motion.div><div className="login-collection"><motion.div className="sample-card sample-video" animate={{y:[0,-8,0],rotate:[-7,-5,-7]}} transition={{repeat:Infinity,duration:7,ease:'easeInOut'}}><div className="sample-orbit"><Film size={35}/></div><small>THE COLLECTION</small><strong>Every story.<br/>Safely kept.</strong><span>你的电影收藏夹 <ArrowUpRight size={13}/></span></motion.div><motion.div className="sample-card sample-folder" animate={{y:[0,9,0]}} transition={{repeat:Infinity,duration:6,ease:'easeInOut'}}><FolderClosed size={40} fill="currentColor"/><strong>灵感永不散场</strong><span>想留住的，都在这里</span></motion.div><motion.div className="floating-check" animate={{y:[0,-6,0]}} transition={{repeat:Infinity,duration:5}}><ShieldCheck size={21}/><span>来源已备份</span><Check size={15}/></motion.div><span className="decor-dot dot-1"/><span className="decor-dot dot-2"/></div></section><section className="login-panel">{location.pathname==='/account-verification'&&<div className="verification-login-notice" role="status">资源库登录已失效。请先登录，再在账号管理重新开始安全验证。</div>}<span className="login-lock"><LockKeyhole size={23}/></span><h2>{configured?'欢迎回到你的资源库':'开启你的私人资源库'}</h2><p>{configured?'登录后，继续收藏你喜欢的世界。':'先为这个空间设置一个管理员密码。'}</p><form onSubmit={submit}>{!configured&&<label>初始化代码<div className="input-icon"><KeyRound size={17}/><input value={token} onChange={e=>setToken(e.target.value)} required autoComplete="off" placeholder="在服务器启动日志中查看"/></div></label>}<label>{configured?'访问密码':'设置访问密码'}<div className="input-icon"><LockKeyhole size={17}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} minLength={configured?undefined:10} maxLength={256} required autoComplete={configured?'current-password':'new-password'} placeholder={configured?'输入你的管理员密码':'至少 10 位字符'}/></div></label>{error&&<div className="inline-error" role="alert">{error}</div>}<button className="button primary login-submit" disabled={busy}>{busy?<LoaderCircle className="spin" size={18}/>:<>{configured?'进入资源库':'创建我的空间'}<ArrowRight size={18}/></>}</button></form>{!configured&&<><div className="setup-import-divider">已有资源库</div><BackupImport setup onImported={onLogin}/></>}<div className="login-security"><ShieldCheck size={15}/><span>独立访问 · 账号凭据加密存储</span></div></section></main><footer className="login-footer"><span>PikPak Vault</span><span>A little space for everything you love.</span></footer></div>
+  return <div className="login-page">
+    <main className="login-main">
+      <section className="login-intro">
+        <Landscape/>
+        <Logo/>
+        <div className="lakeside-caption"><h1>我的云端收藏</h1><p>在一个地方，整理文件、管理传输和找回收藏。</p></div>
+      </section>
+      <section className="login-panel">
+        {location.pathname==='/account-verification'&&<div className="verification-login-notice" role="status">
+          资源库登录已失效。请先登录，再在账号管理重新开始安全验证。
+        </div>}
+        <span className="login-lock"><LockKeyhole size={23}/></span>
+        <h2>{configured?'欢迎回来':'创建你的资源库'}</h2>
+        <p>{configured?'输入管理员密码，继续访问你的私人资源库。':'先为这个空间设置一个管理员密码。'}</p>
+        <form onSubmit={submit}>
+          {!configured&&<div>
+            <label htmlFor="setup-code">初始化代码</label>
+            <div className="input-icon">
+              <KeyRound size={17}/>
+              <input id="setup-code" value={token} onChange={e=>setToken(e.target.value)} required autoComplete="off" placeholder="在服务器启动日志中查看"/>
+            </div>
+          </div>}
+          <div>
+            <label htmlFor="vault-password">{configured?'访问密码':'设置访问密码'}</label>
+            <div className="input-icon">
+              <LockKeyhole size={17}/>
+              <input id="vault-password" type={reveal?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)}
+                minLength={configured?undefined:10} maxLength={256} required autoComplete={configured?'current-password':'new-password'}
+                placeholder={configured?'输入你的管理员密码':'至少 10 位字符'}/>
+              <button type="button" aria-label={reveal?'隐藏密码':'显示密码'} onClick={()=>setReveal(v=>!v)}>
+                {reveal?<EyeOff size={18}/>:<Eye size={18}/>}
+              </button>
+            </div>
+          </div>
+          {error&&<div className="inline-error" role="alert">{error}</div>}
+          <button className="button primary login-submit" disabled={busy}>
+            {busy?<LoaderCircle className="spin" size={18}/>:<>{configured?'进入资源库':'创建我的空间'}<ArrowRight size={18}/></>}
+          </button>
+        </form>
+        {!configured&&<><div className="setup-import-divider">已有资源库</div><BackupImport setup onImported={onLogin}/></>}
+        <div className="login-security"><ShieldCheck size={15}/><span>独立访问 · 账号凭据加密存储</span></div>
+      </section>
+    </main>
+  </div>
 }
 function Workspace(){
   const client=useQueryClient();const location=useLocation();const navigate=useNavigate();const [menu,setMenu]=useState(false);const [importOpen,setImportOpen]=useState(false);const [importParent,setImportParent]=useState('root');
+  const [compact,setCompact]=useState(()=>localStorage.getItem('vault-sidebar')==='compact')
   const accounts=useAccounts();
   const summary=useQuery({queryKey:['summary'],queryFn:()=>api<Summary>('/summary')});
   const active=accounts.data?.accounts.find(a=>a.id===accounts.data?.active_id);const issue=accountIssue(active);
   useEffect(()=>{const events=new EventSource('/api/v1/events');let timer:ReturnType<typeof setTimeout>|undefined;events.addEventListener('change',()=>{clearTimeout(timer);timer=setTimeout(()=>{client.invalidateQueries({predicate:q=>q.queryKey[0]!=='auth'&&q.queryKey[0]!=='media'&&q.queryKey[0]!=='preview'})},200)});events.addEventListener('unauthorized',()=>window.dispatchEvent(new Event('vault:unauthorized')));events.addEventListener('open',()=>{client.invalidateQueries({queryKey:['accounts']});client.invalidateQueries({queryKey:['jobs']})});events.onerror=()=>{client.invalidateQueries({queryKey:['summary']});client.invalidateQueries({queryKey:['accounts']})};return()=>{clearTimeout(timer);events.close()}},[client]);
-  useEffect(()=>{setMenu(false)},[location.pathname]);
+  useEffect(()=>{setMenu(false)},[location.key])
+  useEffect(()=>{
+    if(!menu)return
+    const desktop=window.matchMedia('(min-width:901px)')
+    const close=()=>{if(desktop.matches)setMenu(false)}
+    desktop.addEventListener('change',close)
+    return ()=>desktop.removeEventListener('change',close)
+  },[menu])
   function openImport(parent=new URLSearchParams(location.search).get('folder')||'root'){if(!active){navigate('/accounts');toast.info('先连接一个 PikPak 账号');return}if(issue){navigate('/accounts');toast.error(issue.title+'，请先处理账号后再保存资源');return}setImportParent(parent);setImportOpen(true)}
   async function logout(){try{await api('/auth/logout',{});setCsrf('');client.clear();client.setQueryData(['auth'],{configured:true,authenticated:false})}catch(e){toast.error((e as Error).message)}}
-  const sidebar=<><div className="sidebar-brand"><Logo/></div><button className="button primary add-resource" onClick={()=>openImport()}><Plus size={19}/> 添加资源</button><nav aria-label="主导航"><div className="nav-group">{navigation.map(({path,label,icon:Icon})=><NavLink key={path} to={path}><Icon size={19}/><span>{label}</span>{path==='/files'&&!!summary.data?.count&&<small>{summary.data.count}</small>}</NavLink>)}</div><div className="nav-caption">按类型浏览</div><div className="nav-group types">{categories.map(({path,label,icon:Icon,color})=><NavLink key={path} to={path}><Icon size={18} className={color}/><span>{label}</span></NavLink>)}</div><div className="nav-divider"/><div className="nav-group"><NavLink to="/tasks"><ArrowDownToLine size={19}/><span>传输任务</span>{!!summary.data?.tasks&&<small className="nav-count">{summary.data.tasks}</small>}</NavLink><NavLink to="/teldrive"><Cloud size={18}/><span>TelDrive 同步</span></NavLink><NavLink to="/rss"><Rss size={18}/><span>RSS 订阅</span></NavLink><NavLink to="/trash"><Trash2 size={18}/><span>回收站</span></NavLink></div></nav><div className="sidebar-bottom"><NavLink to="/recovery" className="recovery-nav"><span className="recovery-icon"><ShieldCheck size={20}/></span><span><strong>恢复中心</strong><small>{summary.data?.missing?`${summary.data.missing} 项资源待检查`:'为你的收藏，多留一份底气'}</small></span><ArrowUpRight size={15}/>{!!summary.data?.missing&&<i/>}</NavLink><div className={`storage-card ${issue?'stale':''}`}><div><span><Cloud size={15}/>云端空间</span><button aria-label="管理账号" onClick={()=>navigate('/accounts')}><ArrowUpRight size={15}/></button></div><div className="storage-meter"><i style={{width:`${active?.quota_limit?Math.min(active.quota_used/active.quota_limit*100,100):0}%`}}/></div><p>{active?.quota_limit?<><strong>{bytes(active.quota_used)}</strong> / {bytes(active.quota_limit)}</>:active?'正在获取账号容量':'连接账号，开启收藏'}</p>{issue&&<small className="storage-health"><span className="account-issue-dot"/>{issue.title} · 容量待核验</small>}</div><div className="sidebar-foot"><NavLink to="/accounts" aria-label="账号管理"><UsersRound size={18}/><span>账号</span>{issue&&<i className="account-issue-dot" aria-label="账号异常"/>}</NavLink><NavLink to="/settings" aria-label="设置"><Settings2 size={18}/><span>设置</span></NavLink><IconButton label="退出登录" onClick={logout}><LogOut size={17}/></IconButton></div></div></>;
+  const usage=active?.quota_limit ? Math.min(100,active.quota_used/active.quota_limit*100) : 0
+  const tools=[
+    {path:'/tasks',label:'传输任务',icon:ArrowDownToLine,count:summary.data?.tasks},
+    {path:'/recovery',label:'恢复中心',icon:ShieldCheck,count:summary.data?.missing},
+    {path:'/teldrive',label:'TelDrive 同步',icon:Cloud},
+    {path:'/rss',label:'RSS 订阅',icon:Rss},
+    {path:'/trash',label:'回收站',icon:Trash2},
+  ]
+  function toggleSidebar(){
+    setCompact(!compact)
+    localStorage.setItem('vault-sidebar',compact?'expanded':'compact')
+  }
+  function sidebar(mobile=false) {
+    const collapsed=compact&&!mobile
+    function link({path,label,icon:Icon,color,count}:{path:string;label:string;icon:typeof Cloud;color?:string;count?:number}){
+      return <NavLink key={path} to={path} aria-label={label} title={collapsed?label:undefined}>
+        {({isActive})=><>
+          {isActive&&<motion.i className="nav-highlight" layoutId="nav-highlight" transition={{type:'spring',stiffness:450,damping:38}}/>}
+          <Icon size={18} className={color}/><span>{label}</span>
+          {!!count&&<small className={path==='/recovery'?'attention-count':''}>{count}</small>}
+        </>}
+      </NavLink>
+    }
+    return <LayoutGroup id={mobile?'drawer':'workspace'}>
+      <div className="sidebar-brand">
+        <Logo/>
+        {!mobile&&<IconButton label={compact?'展开侧栏':'收起侧栏'} onClick={toggleSidebar}>
+          {compact?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}
+        </IconButton>}
+      </div>
+      <nav aria-label="主导航">
+        <div className="nav-caption"><span>资源库</span><IconButton label="添加资源" className="add-resource" onClick={()=>{setMenu(false);openImport()}}><Plus size={17}/></IconButton></div>
+        <div className="nav-group">{navigation.map(item=>link({...item,count:item.path==='/files'?summary.data?.count:undefined}))}</div>
+        <div className="nav-caption"><span>文件类型</span></div>
+        <div className="nav-group types">{categories.map(link)}</div>
+        <div className="nav-caption"><span>管理工具</span></div>
+        <div className="nav-group">{tools.map(link)}</div>
+      </nav>
+      <div className="sidebar-bottom">
+        <div className={`storage-card ${issue?'stale':''}`}>
+          <Landscape panorama/>
+          <div className="storage-head"><Cloud size={17}/>云端空间<button aria-label="管理账号" onClick={()=>navigate('/accounts')}><ArrowUpRight size={16}/></button></div>
+          <p>{active?.quota_limit?<><strong>{bytes(active.quota_used)}</strong> / {bytes(active.quota_limit)}</>:active?'正在获取账号容量':'连接 PikPak 账号'}</p>
+          {issue&&<small className="storage-health"><span className="account-issue-dot"/>{issue.title} · 容量待核验</small>}
+          <div className="storage-meter"><motion.i initial={{width:0}} animate={{width:`${usage}%`}} transition={{duration:.75,ease:'easeOut'}}/></div>
+        </div>
+        <div className="sidebar-foot">
+          <NavLink to="/accounts" aria-label="账号管理" title="账号管理"><UsersRound size={18}/><span>账号</span>{issue&&<i className="account-issue-dot" aria-label="账号异常"/>}</NavLink>
+          <NavLink to="/settings" aria-label="设置" title="设置"><Settings2 size={18}/><span>设置</span></NavLink>
+          <IconButton label="退出登录" onClick={logout}><LogOut size={17}/></IconButton>
+        </div>
+      </div>
+    </LayoutGroup>
+  }
   const path=location.pathname;const view=path.split('/')[1]||'files';
   const isFileView=!['accounts','tasks','recovery','settings','teldrive','rss'].includes(view);
   const navigationControl=<IconButton label="打开导航" className="mobile-menu" onClick={()=>setMenu(true)}><Menu size={21}/></IconButton>;
-  const accountControl=<button className={`account-switch ${issue?'has-issue':''}`} aria-label={`管理账号：${active?.name||'连接账号'}${issue?'，'+issue.title:''}`} title={`${active?.name||'连接账号'}${issue?' · '+issue.title:''}`} onClick={()=>navigate('/accounts')}><span className="avatar">{(active?.name||'V').slice(0,1).toUpperCase()}</span><span className="account-name">{active?.name||'连接账号'}</span><ChevronsUpDown size={14}/></button>;
-  return <div className="app-shell"><aside className="sidebar">{sidebar}</aside><Modal open={menu} onClose={()=>setMenu(false)} title="我的空间" className="mobile-nav-modal"><div className="mobile-sidebar">{sidebar}</div></Modal><main className="main-shell"><ImportReviewBanner/>{!isFileView&&<header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={()=>setMenu(true)}><Menu size={21}/></IconButton><span className="workspace-name"><span className="workspace-dot"/>个人资源库 <span className="personal-tag">PRIVATE</span></span></div><div className="topbar-right"><span className="topbar-saved"><ShieldCheck size={15}/>本地来源备份</span>{accountControl}</div></header>}<AccountHealthAlert account={active}/><div className="page-area">{view==='rss'?<RSSPage/>:view==='teldrive'?<TelDrivePage/>:view==='accounts'?<AccountsPage/>:view==='tasks'?<TasksPage/>:view==='recovery'?<RecoveryPage/>:view==='settings'?<SettingsPage/>:<FileBrowser key={view} view={view} onImport={openImport} navigationControl={navigationControl} accountControl={accountControl}/>}</div></main><ImportDialog open={importOpen} parent={importParent} onClose={()=>setImportOpen(false)}/></div>
+  const accountName=active?.name||'连接账号'
+  const accountControl=<button className={`account-switch ${issue?'has-issue':''}`}
+    aria-label={`管理账号：${accountName}${issue?'，'+issue.title:''}`} title={`${accountName}${issue?' · '+issue.title:''}`}
+    onClick={()=>navigate('/accounts')}>
+    <span className="avatar">{(active?.name||'V').slice(0,1).toUpperCase()}</span>
+    <span className="account-name">{accountName}</span><ChevronsUpDown size={14}/>
+  </button>
+  const sectionName=tools.find(item=>item.path===path)?.label||(view==='settings'?'设置':'账号管理')
+  return <div className={`app-shell${compact?' compact-nav':''}`}>
+    <aside className="sidebar">{sidebar()}</aside>
+    <Modal open={menu} onClose={()=>setMenu(false)} title="我的空间" className="mobile-nav-modal">
+      <div className="mobile-sidebar">{sidebar(true)}</div>
+    </Modal>
+    <main className="main-shell">
+      <ImportReviewBanner/>
+      {!isFileView&&<header className="topbar">
+        <div className="topbar-left">{navigationControl}<NavLink to="/files" className="workspace-name">PikPak Vault</NavLink><span className="workspace-path">/</span>{sectionName}</div>
+        <div className="topbar-right">{accountControl}</div>
+      </header>}
+      <AccountHealthAlert account={active}/>
+      <div className="page-area">
+        {view==='rss'?<RSSPage/>:
+          view==='teldrive'?<TelDrivePage/>:
+          view==='accounts'?<AccountsPage/>:
+          view==='tasks'?<TasksPage/>:
+          view==='recovery'?<RecoveryPage/>:
+          view==='settings'?<SettingsPage/>:
+          <FileBrowser key={view} view={view} onImport={openImport} navigationControl={navigationControl} accountControl={accountControl}/>}
+      </div>
+    </main>
+    <ImportDialog open={importOpen} parent={importParent} onClose={()=>setImportOpen(false)}/>
+  </div>
 }

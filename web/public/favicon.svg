@@ -1,6 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs><linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#648cff"/><stop offset="1" stop-color="#4162ea"/></linearGradient></defs>
-  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#blue)"/>
-  <path d="M22 43a10 10 0 0 1-1-20 13 13 0 0 1 25 4 8 8 0 0 1-1 16Z" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="45" cy="47" r="5" fill="#b9d5ff" stroke="#fff" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <linearGradient id="front" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#748aff"/><stop offset="1" stop-color="#3551e1"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 11Q3 5 9 5h6c3 0 4 5 8 5h8q6 0 6 6v13H3Z" fill="#2747d5"/>
+  <rect x="5" y="14" width="29" height="17" rx="3" fill="#88d4ff" transform="rotate(-16 5 14)"/>
+  <rect x="7" y="14" width="28" height="17" rx="3" fill="#fff" transform="rotate(-6 7 14)"/>
+  <path d="M2 20q-.5-5 4.8-5h26.4q5.3 0 4.8 5L36 31q-.7 4-5 4H9q-4.3 0-5-4Z" fill="url(#front)"/>
+  <path d="m15 24 5 4 5-4" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

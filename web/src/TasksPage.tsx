@@ -47,10 +47,14 @@ export function TasksPage() {
   })
   const summary = q.data?.retry_summary
   const visibleOutcome = outcome?.accountID === summary?.account_id ? outcome : null
-  const jobs = q.data?.jobs.filter(j => filter === 'all'
-    || filter === 'running' && running.includes(j.state)
-    || filter === 'failed' && needsAttention.includes(j.state)
-    || filter === 'completed' && j.state === 'completed') || []
+  const allJobs = q.data?.jobs ?? []
+  const groups: Record<string, Job[]> = {
+    all: allJobs,
+    running: allJobs.filter(job => running.includes(job.state)),
+    completed: allJobs.filter(job => job.state === 'completed'),
+    failed: allJobs.filter(job => needsAttention.includes(job.state)),
+  }
+  const jobs = groups[filter]
 
   const refresh = () => Promise.all(['jobs', 'summary', 'files', 'job-detail', 'accounts'].map(key => client.invalidateQueries({ queryKey: [key] })))
 
@@ -94,7 +98,7 @@ export function TasksPage() {
 
   return <div className="scroll-page tasks-page">
     <div className="page-heading">
-      <div className="heading-copy"><div className="eyebrow">A LITTLE WORK IN THE CLOUD</div><h1>传输任务<span className="heading-dot"/></h1><p>每一次保存和恢复，都有清晰的进度。</p></div>
+      <div className="heading-copy"><h1>传输任务</h1><p id="task-retry-scope">批量重试当前账号下失败、暂停或需要处理的任务，保留已有进度。</p></div>
       <div className="heading-actions">
         <button className="button secondary" disabled={batchBusy} onClick={() => void q.refetch()}><RefreshCw size={16} className={q.isFetching ? 'spin' : ''}/>刷新</button>
         <button className="button primary task-retry-all" aria-label="一键全部重新开始" aria-describedby="task-retry-scope" disabled={batchBusy || !!retry.busyJob || q.isLoading || !!q.error || !summary?.count || !summary.account_id} onClick={() => void retryAll()}>
@@ -104,15 +108,25 @@ export function TasksPage() {
         </button>
       </div>
     </div>
-    <p className="task-retry-scope" id="task-retry-scope">继续当前账号失败、暂停及需要处理的任务，保留已有下载和上传进度。</p>
     {visibleOutcome && <div className={`task-batch-result${visibleOutcome.error ? ' error' : ''}`} role={visibleOutcome.error ? 'alert' : 'status'}>{visibleOutcome.message}</div>}
-    <div className="page-tabs">{Object.entries({ all: '全部任务', running: '进行中', completed: '已完成', failed: '需要处理' }).map(([key, label]) => <button className={filter === key ? 'active' : ''} key={key} onClick={() => setFilter(key)}>{label}{key === 'running' && <span>{q.data?.jobs.filter(j => running.includes(j.state)).length || 0}</span>}</button>)}</div>
-    {q.isLoading ? <Loading/> : q.error ? <ErrorState error={q.error}/> : !jobs.length ? <EmptyState icon={ArrowDownToLine} title="这里暂时没有任务" description="添加资源或开始恢复后，可以在这里查看进度。"/> : <div className="task-list">{jobs.map(job => <article className={`task-card ${job.state}`} key={job.id}>
+    <div className="page-tabs" role="group" aria-label="按任务状态筛选">
+      {Object.entries({ all: '全部任务', running: '进行中', completed: '已完成', failed: '需要处理' }).map(([key, label]) =>
+        <button className={filter === key ? 'active' : ''} aria-pressed={filter === key} aria-label={label} key={key} onClick={() => setFilter(key)}>
+          {filter === key && <motion.i layoutId="task-filter" transition={{type:'spring',stiffness:420,damping:34}}/>}
+          {label}<span>{groups[key].length}</span>
+        </button>)}
+    </div>
+    {q.isLoading ? <Loading/> : q.error ? <ErrorState error={q.error}/> : !jobs.length ? <EmptyState icon={ArrowDownToLine} title={allJobs.length?'该分类下暂无任务':'这里暂时没有任务'} description={allJobs.length?'切换到全部任务，查看其他状态的记录。':'添加资源或开始恢复后，可以在这里查看进度。'}/> : <div className="task-list">{jobs.map(job => <article className={`task-card ${job.state}`} key={job.id}>
       <div className={`task-icon ${job.kind}`}>{job.kind === 'recover' ? <ShieldCheck size={23}/> : job.kind === 'scan' ? <Search size={22}/> : job.kind === 'verify' || job.kind === 'root' ? <Cloud size={23}/> : job.state === 'completed' ? <CheckCircle2 size={23}/> : <ArrowDownToLine size={23}/>}</div>
       <div className="task-main">
         <div className="task-title-row"><button className="task-title" onClick={() => setDetail(job)}>{job.title}</button><Status state={jobDisplayState(job)}/></div>
-        <div className="task-progress"><motion.i initial={false} animate={{ width: `${job.progress}%` }} transition={{ duration: .5 }}/></div>
-        <div className="task-meta"><JobLane job={job}/><span>{date(job.created)}<i/>{job.progress}%</span>{job.attempts > 0 && <span>已重试 {job.attempts} 次</span>}{job.next_run > 0 && ['retry', 'waiting'].includes(job.state) && <span>{job.wait_reason === 'disk_space' && job.state === 'waiting' ? '下次检查' : '下次核对'} {new Date(job.next_run * 1000).toLocaleTimeString('zh-CN')}</span>}</div>
+        <div className="task-completion">
+          <div className="task-progress" role="progressbar" aria-label={job.title} aria-valuenow={job.progress} aria-valuemin={0} aria-valuemax={100}>
+            <motion.i initial={false} animate={{ width: `${job.progress}%` }} transition={{ duration: .5 }}/>
+          </div>
+          <strong>{job.progress}%</strong>
+        </div>
+        <div className="task-meta"><JobLane job={job}/><span>{date(job.created)}</span>{job.attempts > 0 && <span>已重试 {job.attempts} 次</span>}{job.next_run > 0 && ['retry', 'waiting'].includes(job.state) && <span>{job.wait_reason === 'disk_space' && job.state === 'waiting' ? '下次检查' : '下次核对'} {new Date(job.next_run * 1000).toLocaleTimeString('zh-CN')}</span>}</div>
         {job.message && <p className="task-message">{job.message}</p>}
       </div>
       <div className="task-actions">
