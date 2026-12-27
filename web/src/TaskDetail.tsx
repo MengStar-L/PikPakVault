@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, LoaderCircle, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, jobDisplayState } from './api'
+import { api, bytes, jobDisplayState } from './api'
 import type { Job } from './api'
 import { ErrorState, Loading, Modal, Status } from './components'
 import { useJobRetry } from './useJobRetry'
@@ -30,6 +30,7 @@ export function TaskDetail({
         job: Job
         problems: Record<string, string>
         transfers: Record<string, { phase: string; stage_id: string; verified_by_files?: boolean }>
+        scan_report?: { source: string; mode: string; count: number; bytes: number }[]
         cleanup_results?: Record<string, string>
       }>(`/jobs/${id}`),
     enabled: !!id,
@@ -75,6 +76,22 @@ export function TaskDetail({
                 </div>
               )}
               {q.data.job.message && <div className="task-detail-message">{q.data.job.message}</div>}
+              {!!q.data.scan_report?.length && (
+                <div className="op-list">
+                  {q.data.scan_report.map((g, i) => (
+                    <div key={i}>
+                      <span>
+                        {g.source} · {g.mode} {g.count} 项
+                      </span>
+                      <small>
+                        {g.source.toLowerCase().includes('teldrive')
+                          ? '预计下载、上传各 ' + bytes(g.bytes)
+                          : '文件大小 ' + bytes(g.bytes)}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              )}
               {Object.entries(q.data.problems || {}).map(([id, message]) => (
                 <div className="problem-row" key={id}>
                   <code>{id}</code>

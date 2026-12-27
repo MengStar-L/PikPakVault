@@ -15,6 +15,7 @@ import './workspace.css'
 import './library.css'
 import './sections.css'
 import './preferences.css'
+import './operations.css'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000, refetchOnWindowFocus: true } } })
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><MotionConfig reducedMotion="user"><App /><Toaster position="bottom-right" richColors closeButton /></MotionConfig></BrowserRouter></QueryClientProvider></React.StrictMode>)

@@ -51,7 +51,16 @@ function entrySize(file: FileNode) {
   return file.child_count === undefined ? '文件夹' : `${file.child_count.toLocaleString()} 项`
 }
 
-const maxBatch = 500
+import { Downloads, PurgePreview, SelectionReview } from './FileOperations'
+type BatchReport = {
+  succeeded: number
+  skipped: number
+  failed: Record<string, string>
+  action: string
+  extra: Record<string, unknown>
+  names: Map<string, string>
+}
+
 const titles: Record<string, string> = {
   files: '我的文件',
   recent: '最近使用',
@@ -63,11 +72,15 @@ const titles: Record<string, string> = {
   trash: '回收站',
 }
 export default function FileBrowser({
+  account,
+  label,
   view,
   onImport,
   navigationControl,
   accountControl,
 }: {
+  account: string
+  label: string
   view: string
   onImport: (parent: string) => void
   navigationControl: ReactNode
@@ -83,6 +96,11 @@ export default function FileBrowser({
   const [mode, setMode] = useState(localStorage.getItem('vault-view') || 'grid')
   const [sort, setSort] = useState('name')
   const [direction, setDirection] = useState('asc')
+  const [range, setRange] = useState('folder')
+  const [snapshot, setSnapshot] = useState<FileNode[] | null>(null)
+  const [review, setReview] = useState(false)
+  const [downloads, setDownloads] = useState<FileNode[] | null>(null)
+  const [report, setReport] = useState<BatchReport | null>(null)
   const [selection, setSelected] = useState<string[]>([])
   const [detail, setDetail] = useState<FileNode | null>(null)
   const [preview, setPreview] = useState<FileNode | null>(null)
@@ -135,9 +153,11 @@ export default function FileBrowser({
   }, [search])
   useEffect(() => {
     setSelected([])
+    setSnapshot(null)
+    setReview(false)
     lastSelected.current = ''
     setOpening('')
-  }, [parent, term, sort, direction])
+  }, [parent, term, sort, direction, range])
   useEffect(() => {
     const element = scroller.current
     if (!element) return
@@ -145,13 +165,30 @@ export default function FileBrowser({
     resize.observe(element)
     return () => resize.disconnect()
   }, [])
+  const listing = `/files?view=${view}&parent=${encodeURIComponent(parent)}&search=${encodeURIComponent(term)}&sort=${sort}&direction=${direction}&scope=${range}`
+  const listingRef = useRef(listing)
+  listingRef.current = listing
+  async function selectAll() {
+    setBusy(true)
+    try {
+      const data = await api<{ items: FileNode[]; account_id: string; skipped: number }>(listing + '&snapshot=1')
+      if (listingRef.current !== listing || data.account_id !== account) {
+        invalidate()
+        throw Error('账号或筛选条件已变化，请重新选择')
+      }
+      setSnapshot(data.items)
+      setSelected(data.items.map((f) => f.id))
+      if (data.skipped) toast.info(`已跳过 ${data.skipped} 个传输中的项目`)
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
   const query = useInfiniteQuery({
-    queryKey: ['files', view, parent, term, sort, direction],
+    queryKey: ['files', view, parent, term, sort, direction, range, account],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      api<FilesResult>(
-        `/files?view=${view}&parent=${encodeURIComponent(parent)}&search=${encodeURIComponent(term)}&sort=${sort}&direction=${direction}&page=${pageParam}&limit=100`,
-      ),
+    queryFn: ({ pageParam }) => api<FilesResult>(`${listing}&page=${pageParam}&limit=100`),
     refetchInterval: (query) => (query.state.data?.pages[0]?.transferring ? 4000 : false),
     getNextPageParam: (last) => ((last.page + 1) * last.limit < last.total ? last.page + 1 : undefined),
   })
@@ -161,12 +198,13 @@ export default function FileBrowser({
     [query.data],
   )
   const selectable = useMemo(() => files.filter((file) => !file.transfer), [files])
-  const selectableIDs = useMemo(() => new Set(selectable.map((file) => file.id)), [selectable])
+  const pool = snapshot ?? selectable
+  const selectableIDs = useMemo(() => new Set(pool.map((file) => file.id)), [pool])
   const selected = useMemo(() => selection.filter((id) => selectableIDs.has(id)), [selection, selectableIDs])
   const selectedIDs = useMemo(() => new Set(selected), [selected])
   const scope = useMemo(
-    () => (selected.length ? selectable.filter((file) => selectedIDs.has(file.id)) : selectable),
-    [selected, selectedIDs, selectable],
+    () => (selected.length ? pool.filter((file) => selectedIDs.has(file.id)) : selectable),
+    [selected, selectedIDs, selectable, pool],
   )
   const scopeFiles = useMemo(() => scope.filter((file) => file.kind !== 'folder'), [scope])
   const scopeBytes = useMemo(() => scopeFiles.reduce((sum, file) => sum + file.size, 0), [scopeFiles])
@@ -256,7 +294,7 @@ export default function FileBrowser({
             : [{ id, name }]
     setOpening(id)
     void client.prefetchInfiniteQuery({
-      queryKey: ['files', 'files', id, '', sort, direction],
+      queryKey: ['files', 'files', id, '', sort, direction, range, account],
       initialPageParam: 0,
       queryFn: ({ pageParam }) =>
         api<FilesResult>(
@@ -290,22 +328,55 @@ export default function FileBrowser({
     client.invalidateQueries({ queryKey: ['jobs'] })
     client.invalidateQueries({ queryKey: ['picker'] })
   }
-  async function action(action: string, ids: string[], extra: Record<string, unknown> = {}) {
-    if (ids.length > maxBatch) {
-      toast.error(`一次最多操作 ${maxBatch} 项，请减少选择`)
-      return false
+  function locateFile(file: FileNode) {
+    setSearch('')
+    setTerm('')
+    navigate('/files?folder=' + encodeURIComponent(file.parent_id) + '&locate=' + encodeURIComponent(file.id))
+  }
+  const locate = params.get('locate')
+  useEffect(() => {
+    if (!locate || term || query.isFetching || query.isPending || query.error) return
+    const index = files.findIndex((f) => f.id === locate)
+    if (index < 0 && query.hasNextPage) {
+      void query.fetchNextPage()
+      return
     }
+    if (index >= 0) {
+      if (files[index].transfer) setTransferJob(files[index].transfer!.job_id)
+      else setSelected([locate])
+      const row = rows.findIndex((r) => r.start <= index && index < r.start + r.count)
+      if (row >= 0) virtualizer.scrollToIndex(row, { align: 'center' })
+    } else toast.info('文件已移动或删除')
+    navigate(parent === 'root' ? '/files' : '/files?folder=' + encodeURIComponent(parent), { replace: true })
+  }, [locate, term, files, rows, query.isFetching, query.isPending, query.error, query.hasNextPage, parent])
+  async function action(action: string, ids: string[], extra: Record<string, unknown> = {}, retry?: BatchReport) {
+    if (busy) return false
     setBusy(true)
     try {
-      await api('/files/action', { ids, action, ...extra })
-      toast.success(
-        action === 'favorite' ? '收藏已更新' : action === 'purge' ? '备份记录已移除' : '操作已保存，正在同步到云端',
-      )
+      const batch = ids.length > 1 || !!retry || !!snapshot
+      const names = retry?.names ?? new Map(pool.map((f) => [f.id, f.name]))
+      const revisions = Object.fromEntries(pool.map((f) => [f.id, f.revision]))
+      const result = await api<BatchReport>('/files/action', {
+        ids,
+        account_id: account,
+        action,
+        batch,
+        revisions: Object.fromEntries(ids.filter((id) => revisions[id] !== undefined).map((id) => [id, revisions[id]])),
+        ...extra,
+      })
+      if (batch && action !== 'purge') setReport({ ...result, action, extra, names })
+      else
+        toast.success(
+          action === 'favorite' ? '收藏已更新' : action === 'purge' ? '备份记录已移除' : '操作已保存，正在同步到云端',
+        )
       setSelected([])
+      setSnapshot(null)
       invalidate()
       return true
     } catch (error) {
       toast.error((error as Error).message)
+      invalidate()
+      void client.invalidateQueries({ queryKey: ['accounts'] })
       return false
     } finally {
       setBusy(false)
@@ -325,6 +396,11 @@ export default function FileBrowser({
     }
   }
   function select(file: FileNode, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) {
+    if (snapshot) {
+      if (selectableIDs.has(file.id)) toggle(file.id)
+      else toast.info('该项目不在已选范围内')
+      return
+    }
     if (event.shiftKey && selected.length && selectableIDs.has(lastSelected.current)) {
       const from = files.findIndex((f) => f.id === lastSelected.current)
       const to = files.findIndex((f) => f.id === file.id)
@@ -351,13 +427,18 @@ export default function FileBrowser({
     select(file, event)
   }
   function toggle(id: string) {
+    if (snapshot && !selectableIDs.has(id)) return
     lastSelected.current = id
     setSelected((s) => (s.includes(id) ? s.filter((v) => v !== id) : [...s, id]))
   }
   function download(ids: string[]) {
     const requested = new Set(ids)
-    const items = selectable.filter((file) => requested.has(file.id) && file.kind !== 'folder')
+    const items = pool.filter((file) => requested.has(file.id) && file.kind !== 'folder')
     if (items.length < requested.size) toast.info('已跳过文件夹或不可用的条目')
+    if (items.length > 1) {
+      setDownloads(items)
+      return
+    }
     for (const { id } of items) {
       const link = document.createElement('a')
       link.href = `/api/v1/files/${id}/content?download=1`
@@ -365,13 +446,16 @@ export default function FileBrowser({
       link.rel = 'noopener'
       link.click()
     }
-    if (items.length > 1) toast.info('浏览器可能需要允许本站下载多个文件')
   }
   function drop(event: React.DragEvent, target: string) {
     event.preventDefault()
     event.currentTarget.classList.remove('drag-over')
     try {
-      const ids = JSON.parse(event.dataTransfer.getData('application/x-vault-files'))
+      const { ids, account_id } = JSON.parse(event.dataTransfer.getData('application/x-vault-files'))
+      if (account_id !== account) {
+        toast.error('账号已切换')
+        return
+      }
       if (Array.isArray(ids) && ids.length) action('move', ids, { parent_id: target })
     } catch {}
   }
@@ -458,12 +542,17 @@ export default function FileBrowser({
     <div
       className="file-browser compact-browser"
       onKeyDown={(e) => {
-        if ((e.target as HTMLElement).matches('input,textarea')) return
+        if (!e.currentTarget.contains(e.target as Node) || (e.target as HTMLElement).matches('input,textarea,select'))
+          return
         if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
           e.preventDefault()
+          setSnapshot(null)
           setSelected(selectable.map((f) => f.id))
         }
-        if (e.key === 'Escape') setSelected([])
+        if (e.key === 'Escape') {
+          setSelected([])
+          setSnapshot(null)
+        }
         if (e.key === 'Delete' && selected.length) {
           e.preventDefault()
           view === 'trash' ? setPurging(selected) : setDeleting(selected)
@@ -523,11 +612,7 @@ export default function FileBrowser({
             {view === 'trash' ? (
               <button
                 className="button secondary"
-                onClick={() =>
-                  selectable.length > maxBatch
-                    ? toast.info(`一次最多移除 ${maxBatch} 项，请勾选要移除的记录`)
-                    : setPurging(selectable.map((f) => f.id))
-                }
+                onClick={() => setPurging(selectable.map((f) => f.id))}
                 disabled={!selectable.length}
               >
                 <Trash2 size={16} />
@@ -565,7 +650,10 @@ export default function FileBrowser({
             disabled={!selectable.length}
             title={selected.length ? '取消选择' : `选择已加载的 ${selectable.length} 项`}
             aria-label={selected.length ? '取消选择' : '选择已加载的全部项目'}
-            onClick={() => setSelected(selected.length ? [] : selectable.map((f) => f.id))}
+            onClick={() => {
+              setSnapshot(null)
+              setSelected(selected.length ? [] : selectable.map((f) => f.id))
+            }}
           >
             {selected.length ? <CheckSquare2 size={18} /> : <span className="checkbox-empty" />}
           </button>
@@ -660,10 +748,33 @@ export default function FileBrowser({
           </div>
         </div>
       </div>
-      {selected.length > maxBatch && (
-        <p className="selection-limit" role="status">
-          一次最多操作 {maxBatch} 项，请减少选择。
-        </p>
+      {((view === 'files' && parent !== 'root' && (search || term)) || snapshot || selected.length > 0) && (
+        <div className="op-row selection-options">
+          {view === 'files' && parent !== 'root' && (search || term) && (
+            <select aria-label="搜索范围" value={range} onChange={(e) => setRange(e.target.value)}>
+              <option value="folder">当前目录及子目录</option>
+              <option value="all">整个资源库</option>
+            </select>
+          )}
+          {!snapshot && selected.length > 0 && (
+            <button disabled={busy || query.isFetching || term !== search} onClick={selectAll}>
+              选择所有匹配项（{total}）
+            </button>
+          )}
+          {snapshot && (
+            <button onClick={() => setReview(true)}>核对清单 · 已排除 {snapshot.length - selected.length} 项</button>
+          )}
+          {snapshot && (
+            <button
+              onClick={() => {
+                setSnapshot(null)
+                setSelected([])
+              }}
+            >
+              取消全选
+            </button>
+          )}
+        </div>
       )}
       {mode === 'list' && files.length > 0 && (
         <div className={`list-header ${narrow ? 'narrow' : ''}`}>
@@ -757,6 +868,7 @@ export default function FileBrowser({
                               file={file}
                               mode={mode}
                               timestamp={timeFor(file)}
+                              onLocate={() => locateFile(file)}
                               onDetails={() => setTransferJob(file.transfer!.job_id)}
                             />
                           ) : (
@@ -787,7 +899,10 @@ export default function FileBrowser({
                                   draggable={view !== 'trash' && !pendingNavigation}
                                   onDragStart={(e) => {
                                     const ids = selectedIDs.has(file.id) ? selected : [file.id]
-                                    e.dataTransfer.setData('application/x-vault-files', JSON.stringify(ids))
+                                    e.dataTransfer.setData(
+                                      'application/x-vault-files',
+                                      JSON.stringify({ ids, account_id: account }),
+                                    )
                                     e.dataTransfer.effectAllowed = 'move'
                                   }}
                                   onDragOver={(e) => {
@@ -823,15 +938,29 @@ export default function FileBrowser({
                                         已播放
                                       </span>
                                     )}
-                                    <span className="file-subtitle" title={`${timeLabel} · ${dateTime(timeFor(file))}`}>
-                                      {entrySize(file)}
-                                      {(!group.folder || file.state === 'present') && (
-                                        <>
-                                          <i />
-                                          {date(timeFor(file))}
-                                        </>
-                                      )}
-                                    </span>
+                                    {term && file.parent_path && view !== 'trash' ? (
+                                      <button
+                                        className="locate-file"
+                                        title={'定位到 ' + file.parent_path}
+                                        onDoubleClick={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          locateFile(file)
+                                        }}
+                                      >
+                                        ↗ {file.parent_path}
+                                      </button>
+                                    ) : (
+                                      <span className="file-subtitle" title={`${timeLabel} · ${dateTime(timeFor(file))}`}>
+                                        {entrySize(file)}
+                                        {(!group.folder || file.state === 'present') && (
+                                          <>
+                                            <i />
+                                            {date(timeFor(file))}
+                                          </>
+                                        )}
+                                      </span>
+                                    )}
                                   </div>
                                   {mode === 'list' && (
                                     <>
@@ -1000,6 +1129,7 @@ export default function FileBrowser({
           setRename(null)
         }}
         title={create ? '新建文件夹' : '重命名'}
+        subtitle={label}
       >
         <form
           onSubmit={async (e) => {
@@ -1007,7 +1137,7 @@ export default function FileBrowser({
             if (create) {
               setBusy(true)
               try {
-                await api('/files', { name, parent_id: parent })
+                await api('/files', { account_id: account, name, parent_id: parent })
                 setCreate(false)
                 invalidate()
                 toast.success('文件夹已创建')
@@ -1051,12 +1181,7 @@ export default function FileBrowser({
           </div>
         </form>
       </Modal>
-      <Modal
-        open={!!move}
-        onClose={() => setMove(null)}
-        title="移动到文件夹"
-        subtitle="原始来源会保留，恢复时将使用新的目录位置。"
-      >
+      <Modal open={!!move} onClose={() => setMove(null)} title="移动到文件夹" subtitle={label}>
         <div className="modal-body">
           <FolderPicker
             value={destination}
@@ -1091,21 +1216,49 @@ export default function FileBrowser({
           if (deleting && (await action('trash', deleting))) setDeleting(null)
         }}
       >
-        <p>将所选 {deleting?.length} 项及其全部子项移到本地和当前账号的回收站。</p>
+        <p>
+          将所选 {deleting?.length} 项及其全部子项移到本地和 {label} 的回收站。
+        </p>
       </Confirm>
-      <Confirm
-        open={!!purging}
-        onClose={() => setPurging(null)}
-        title="永久移除备份记录？"
-        danger
-        label="永久移除"
-        busy={busy}
-        confirm={async () => {
-          if (purging && (await action('purge', purging, { confirm: true }))) setPurging(null)
-        }}
-      >
-        <p>将永久删除所选 {purging?.length} 项及其全部子项的本地记录，无法撤销。请先下载完整备份。</p>
-      </Confirm>
+      {purging && (
+        <PurgePreview
+          ids={purging}
+          account={account}
+          label={label}
+          busy={busy}
+          close={() => setPurging(null)}
+          commit={(snapshot) => action('purge', purging, { confirm: true, snapshot })}
+        />
+      )}
+      {review && snapshot && (
+        <SelectionReview items={snapshot} selected={selectedIDs} toggle={toggle} close={() => setReview(false)} />
+      )}
+      {downloads && <Downloads items={downloads} close={() => setDownloads(null)} />}
+      {report && (
+        <Modal className="operation-modal" open onClose={() => setReport(null)} title="本地处理结果" subtitle={label}>
+          <p>
+            成功 {report.succeeded} 项 · 失败 {Object.keys(report.failed).length} 项 · 跳过 {report.skipped} 项
+          </p>
+          <div className="op-list">
+            {Object.entries(report.failed).map(([id, error]) => (
+              <div key={id}>
+                {report.names.get(id) || id} · {error}
+              </div>
+            ))}
+          </div>
+          <div className="op-row">
+            <button onClick={() => setReport(null)}>关闭</button>
+            {!!Object.keys(report.failed).length && (
+              <button
+                disabled={busy}
+                onClick={() => void action(report.action, Object.keys(report.failed), report.extra, report)}
+              >
+                仅重试失败项
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
       <TaskDetail jobID={transferJob} onClose={() => setTransferJob(null)} />
       <DetailDrawer file={detail} onClose={() => setDetail(null)} />
       <MediaViewer file={preview} onClose={() => setPreview(null)} />

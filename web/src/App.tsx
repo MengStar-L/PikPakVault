@@ -199,7 +199,7 @@ function Workspace(){
           view==='tasks'?<TasksPage/>:
           view==='recovery'?<RecoveryPage key={accounts.data?.active_id}/>:
           view==='settings'?<SettingsPage draft={preferences} setDraft={setPreferences}/>:
-          <FileBrowser key={view} view={view} onImport={openImport} navigationControl={navigationControl} accountControl={accountControl}/>}
+          <FileBrowser key={view+":"+accounts.data?.active_id} account={accounts.data?.active_id??""} label={active?.name||"未连接账号"} view={view} onImport={openImport} navigationControl={navigationControl} accountControl={accountControl}/>}
       </div>
     </main>
     <ImportDialog open={importOpen} parent={importParent} onClose={()=>setImportOpen(false)}/>

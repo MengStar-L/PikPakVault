@@ -1,12 +1,12 @@
 export type FileTransfer = { job_id: string; state: string; wait_reason?: string; progress: number; message: string }
-export type FileNode = { child_count?: number; folder_previews?: {id:string;url:string}[]; transfer?: FileTransfer; id: string; parent_id: string; name: string; kind: string; size: number; hash: string; mime: string; source_id: string; source_path: string; source_key: string; favorite: boolean; trashed: boolean; created: number; modified: number; opened: number; played_at?: number; position: number; revision: number; state: string; remote_id?: string; thumbnail?: string; checked: number }
+export type FileNode = { parent_path?:string; child_count?: number; folder_previews?: {id:string;url:string}[]; transfer?: FileTransfer; id: string; parent_id: string; name: string; kind: string; size: number; hash: string; mime: string; source_id: string; source_path: string; source_key: string; favorite: boolean; trashed: boolean; created: number; modified: number; opened: number; played_at?: number; position: number; revision: number; state: string; remote_id?: string; thumbnail?: string; checked: number }
 export type Account = { id: string; name: string; identity: string; root_id: string; status: string; error: string; verification_url: string; quota_limit: number; quota_used: number; verification_pending?: boolean }
 export type Job = { id: string; account_id: string; kind: string; lane?: 'cloud' | 'teldrive'; wait_reason?: string; title: string; state: string; progress: number; message: string; attempts: number; next_run: number; created: number }
 export type Entry = { id: string; path: string; name: string; kind: string; size: number; hash: string }
 export type MediaData = {file:FileNode;options:{id:string;label:string;url:string}[];proxy_default:boolean}
 export type Source = { id: string; kind: string; link: string; share_id: string; selected: string[]; manifest: Entry[] }
-export type FilesResult = { transferring?: number; files: FileNode[]; total: number; page: number; limit: number; breadcrumbs: {id: string; name: string}[] }
-export type Summary = { count: number; folders: number; bytes: number; missing: number; tasks: number; active_account: string; last_scan: string; version: string }
+export type FilesResult = { account_id:string; transferring?: number; files: FileNode[]; total: number; page: number; limit: number; breadcrumbs: {id: string; name: string}[] }
+export type Summary = { scan?:{last:number;next:number;error:string;phase:string;job?:Job}; count: number; folders: number; bytes: number; missing: number; tasks: number; active_account: string; last_scan: string; version: string }
 export let csrf = ''
 export function setCsrf(value: string) { csrf = value }
 export class APIError extends Error { constructor(public status: number, message: string, public detail?: Record<string, unknown>) { super(message) } }

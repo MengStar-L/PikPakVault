@@ -44,7 +44,7 @@ func preparedTelDrive(t *testing.T) (*App, *uploadFake, *tdFixture, TelDriveMoni
 
 func localAction(t *testing.T, a *App, action, id, value string) Job {
 	t.Helper()
-	w := request(t, a.Handler(nil), "POST", "/api/v1/files/action", map[string]any{
+	w := request(t, a.Handler(nil), "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(),
 		"action": action, "ids": []string{id}, "parent_id": value, "name": value,
 	}, "test-csrf")
 	if w.Code != 200 {

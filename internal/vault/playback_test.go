@@ -74,6 +74,7 @@ func TestPlaybackHistoryRequiresExplicitAuthenticatedPlayback(t *testing.T) {
 		{"ids": []string{id}, "action": "rename", "name": "renamed.mp4"},
 		{"ids": []string{id}, "action": "move", "parent_id": "destination"},
 	} {
+		action["account_id"] = a.active()
 		if w = request(t, h, "POST", "/api/v1/files/action", action, "test-csrf"); w.Code != 200 {
 			t.Fatal(w.Body.String())
 		}

@@ -57,11 +57,12 @@ export function BackupImport({ setup = false, onImported }: { setup?: boolean; o
   </>
 }
 
-type UpdateInfo = { current: string; repository: string; checked: number; available: boolean; can_install: boolean; reason: string; error: string; release: { tag_name: string; html_url: string; body: string; assets: { name: string; browser_download_url: string }[] } | null; status: { phase: string; message: string; tag: string } }
+type UpdateInfo = { auto:boolean;success:number; current: string; repository: string; checked: number; available: boolean; can_install: boolean; reason: string; error: string; release: { tag_name: string; html_url: string; body: string; assets: { name: string; browser_download_url: string }[] } | null; status: { phase: string; message: string; tag: string } }
 const activePhases = ['queued', 'downloading', 'stopping', 'installing', 'verifying', 'rolling_back']
 export function UpdatePanel() {
   const client = useQueryClient()
   const query = useQuery({ queryKey: ['updates'], queryFn: () => api<UpdateInfo>('/updates'), refetchInterval: q => activePhases.includes(q.state.data?.status.phase || '') ? 2000 : 30000, retry: false })
+  const [savingAuto,setSavingAuto]=useState(false)
   const [checking, setChecking] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [confirmTag, setConfirmTag] = useState('')
@@ -109,6 +110,8 @@ export function UpdatePanel() {
         <RefreshCw size={15} className={checking ? 'spin' : ''}/>{checking ? '检查中…' : '检查更新'}
       </button>
     </div>
+    {data&&<div className="op-row"><label><input type="checkbox" checked={data.auto} disabled={savingAuto||pending} onChange={async e=>{setSavingAuto(true);try{await api('/settings',{update_auto:e.target.checked},'PATCH');await query.refetch()}catch(err){toast.error((err as Error).message)}finally{setSavingAuto(false)}}}/> 每日检查更新，安装前需确认</label>
+    <span>上次成功　{data.success?new Date(data.success*1000).toLocaleString('zh-CN'):'暂无记录'}</span></div>}
     {(checkError || data?.error) && <div className="inline-error" role="alert">{checkError || data?.error}</div>}
     {query.error && <p role="status">{pending ? '服务正在重启，页面会自动重新连接…' : '暂时无法获取状态，正在重新连接…'}</p>}
     {data?.status.phase && <div className={`update-progress ${pending ? 'active' : ''}`} role="status">

@@ -21,16 +21,19 @@ func localNodeActive(q rowQuerier, id string) (bool, error) {
 	return deleted == 0 && rooted == 1, e
 }
 
-// Empty monitorID means the regular library scan: only automatic monitors may
-// repair. An explicit monitor scan authorizes repair for that monitor as well.
-func (a *App) enqueueTelDriveMissing(ctx context.Context, j *Job, monitorID string) (int, error) {
+// Legacy monitors follow their sync schedule. Explicit policy overrides both scan types.
+func repairAllowed(mode string, minutes int, explicit bool) bool {
+	return mode == "auto" || (mode != "off" && (explicit || minutes > 0))
+}
+func (a *App) enqueueTelDriveMissing(ctx context.Context, j *Job, monitorID string, report *[]scanGroup) (int, error) {
+	sizes := map[string]int64{}
 	monitors, e := a.Store.monitors()
 	if e != nil {
 		return 0, e
 	}
 	selected := map[string]TelDriveMonitor{}
 	for _, m := range monitors {
-		if m.ID == monitorID || monitorID == "" && m.AutoMinutes > 0 {
+		if (m.ID == monitorID || monitorID == "") && repairAllowed(a.Store.Get("repair:"+m.ID), m.AutoMinutes, monitorID != "") {
 			selected[m.ID] = m
 		}
 	}
@@ -131,6 +134,9 @@ func (a *App) enqueueTelDriveMissing(ctx context.Context, j *Job, monitorID stri
 			}
 		}
 		if owner != "" {
+			if n.Kind == "file" {
+				sizes[owner] += n.Size
+			}
 			groups[owner] = append(groups[owner], n.ID)
 		}
 	}
@@ -140,11 +146,12 @@ func (a *App) enqueueTelDriveMissing(ctx context.Context, j *Job, monitorID stri
 		if len(ids) == 0 {
 			continue
 		}
+		var mode string
 		var minutes int
-		if e = tx.QueryRow(`SELECT auto_minutes FROM teldrive_monitors WHERE id=?`, m.ID).Scan(&minutes); e != nil {
+		if e = tx.QueryRow(`SELECT auto_minutes,COALESCE((SELECT value FROM settings WHERE key='repair:'||teldrive_monitors.id),'follow') FROM teldrive_monitors WHERE id=?`, m.ID).Scan(&minutes, &mode); e != nil {
 			return 0, e
 		}
-		if monitorID == "" && minutes == 0 {
+		if !repairAllowed(mode, minutes, monitorID != "") {
 			continue
 		}
 		if _, e = enqueueTx(tx, j.AccountID, "recover", "恢复 TelDrive · "+m.Name,
@@ -152,6 +159,7 @@ func (a *App) enqueueTelDriveMissing(ctx context.Context, j *Job, monitorID stri
 			return 0, e
 		}
 		count += len(ids)
+		*report = append(*report, scanGroup{Source: "TelDrive · " + m.Name, Mode: "自动补回", Count: len(ids), Bytes: sizes[m.ID]})
 	}
 	return count, tx.Commit()
 }

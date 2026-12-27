@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -29,6 +28,7 @@ type App struct {
 	RSSHTTP       *http.Client
 	gate          sync.RWMutex
 	dataMu        sync.RWMutex // Import replaces the logical database as one transaction.
+	updateMu      sync.Mutex
 	jobMu         sync.Mutex
 	executing     map[string]bool // Protected by jobMu, including paused requests still unwinding.
 	structureMu   sync.Mutex      // Short directory/path operations, never file download/upload.
@@ -177,6 +177,7 @@ type TransferState struct {
 	Started         int64           `json:"started"`
 }
 type JobData struct {
+	ScanReport     []scanGroup                `json:"scan_report,omitempty"`
 	WaitReason     string                     `json:"wait_reason,omitempty"`
 	WaitSpace      *diskSpaceWait             `json:"wait_space,omitempty"`
 	RecoveryLane   string                     `json:"recovery_lane,omitempty"`
@@ -258,20 +259,7 @@ func (a *App) updateJobProgress(j *Job, progress int, message string) {
 	}
 }
 func (a *App) scheduleScan() {
-	minutes, _ := strconv.Atoi(a.Store.Get("scan_minutes"))
-	last, _ := strconv.ParseInt(a.Store.Get("last_auto_scan"), 10, 64)
-	if minutes <= 0 || !a.accountJobAllowed(a.active(), "scan") || now()-last < int64(minutes)*60 {
-		return
-	}
-	var count int
-	_ = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE account_id=? AND kind='scan' AND state IN ('queued','running','waiting','retry')`, a.active()).Scan(&count)
-	if count > 0 {
-		return
-	}
-	_, e := a.Store.NewJob(a.active(), "scan", "Scheduled library check", JobData{})
-	if e == nil {
-		_ = a.Store.Set("last_auto_scan", strconv.FormatInt(now(), 10))
-	}
+	_, _ = a.requestScan(true)
 }
 func (a *App) Execute(ctx context.Context, j *Job) {
 	a.dataMu.RLock()
@@ -344,7 +332,7 @@ func (a *App) Execute(ctx context.Context, j *Job) {
 			case "root":
 				e = a.prepareRoot(ctx, c, j.AccountID)
 			case "scan":
-				e = a.scan(ctx, c, j)
+				e = a.scan(ctx, c, j, &d)
 			case "cleanup":
 				e = a.cleanup(ctx, c, j, &d)
 			case "import":
@@ -435,6 +423,9 @@ func (a *App) Execute(ctx context.Context, j *Job) {
 			j.State = "partial"
 			j.Message = fmt.Sprintf("%d item(s) need attention", len(d.Problems))
 		}
+	}
+	if j.Kind == "scan" && e != nil && j.State != "cancelled" && !errors.Is(e, errPaused) && !errors.Is(e, context.Canceled) && current.State != "paused" {
+		_ = a.Store.Set("scan_error:"+j.AccountID, j.Message)
 	}
 	_ = a.Store.SaveJob(j, &d)
 	a.Store.Event("job", map[string]string{"id": j.ID, "state": j.State})
@@ -758,15 +749,11 @@ func (a *App) align(ctx context.Context, c pikpak.Provider, account string, n No
 	}
 	return nil
 }
-func (a *App) scan(ctx context.Context, c pikpak.Provider, j *Job) error {
+func (a *App) scan(ctx context.Context, c pikpak.Provider, j *Job, d *JobData) error {
 	if e := a.checkLibrary(ctx, c, j); e != nil {
 		return e
 	}
-	if !a.accountJobAllowed(j.AccountID, "recover") {
-		return nil
-	}
-	_, e := a.enqueueTelDriveMissing(ctx, j, "")
-	return e
+	return a.finishScan(ctx, j, d, "")
 }
 
 func (a *App) checkLibrary(ctx context.Context, c pikpak.Provider, j *Job) error {
@@ -971,7 +958,6 @@ func (a *App) checkLibrary(ctx context.Context, c pikpak.Provider, j *Job) error
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	_ = a.Store.Set("last_scan", strconv.FormatInt(now(), 10))
 	if q, qe := c.Quota(ctx); qe == nil {
 		current, err := a.currentClientAccount(j.AccountID, c)
 		if err != nil {
@@ -981,7 +967,7 @@ func (a *App) checkLibrary(ctx context.Context, c pikpak.Provider, j *Job) error
 	} else if status, _, _ := classifyAccountError(qe); status != "" {
 		return qe
 	}
-	return nil
+	return a.recordSuccessfulScan(j.AccountID)
 }
 func (a *App) unknown(account string, protected map[string]bool) {
 	// Called while checkLibrary holds the structure lock. Keep resumable

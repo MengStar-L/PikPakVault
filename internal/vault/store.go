@@ -273,6 +273,7 @@ func (s *Store) Accounts() ([]Account, error) {
 }
 
 type Node struct {
+	ParentPath     string          `json:"parent_path,omitempty"`
 	ChildCount     *int            `json:"child_count,omitempty"` // Direct, non-trashed library entries in folder listings.
 	FolderPreviews []FolderPreview `json:"folder_previews,omitempty"`
 	Transfer       *FileTransfer   `json:"transfer,omitempty"` // Read-only projection of a durable import job.
@@ -309,8 +310,9 @@ func nodeScan(r scanner) (n Node, e error) {
 func (s *Store) Node(id, account string) (Node, error) {
 	return nodeScan(s.DB.QueryRow(`SELECT `+nodeCols+` FROM nodes n LEFT JOIN bindings b ON b.node_id=n.id AND b.account_id=? WHERE n.id=?`, account, id))
 }
-func (s *Store) AllNodes(account string) ([]Node, error) {
-	rows, e := s.DB.Query(`SELECT `+nodeCols+` FROM nodes n LEFT JOIN bindings b ON b.node_id=n.id AND b.account_id=? WHERE n.id<>'root' ORDER BY n.created,n.id`, account)
+func (s *Store) AllNodes(account string) ([]Node, error) { return allNodes(s.DB, account) }
+func allNodes(q rowsQuerier, account string) ([]Node, error) {
+	rows, e := q.Query(`SELECT `+nodeCols+` FROM nodes n LEFT JOIN bindings b ON b.node_id=n.id AND b.account_id=? WHERE n.id<>'root' ORDER BY n.created,n.id`, account)
 	if e != nil {
 		return nil, e
 	}

@@ -26,6 +26,7 @@ type TelDriveMonitor struct {
 	ParentID    string `json:"parent_id"`
 	Secret      string `json:"-"`
 	AutoMinutes int    `json:"auto_minutes"`
+	Repair      string `json:"repair"`
 	LastRun     int64  `json:"last_run"`
 	Created     int64  `json:"created"`
 	TargetPath  string `json:"target_path"`
@@ -91,6 +92,10 @@ func (a *App) telDriveList(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	for i := range ms {
+		ms[i].Repair = a.Store.Get("repair:" + ms[i].ID)
+		if ms[i].Repair == "" {
+			ms[i].Repair = "follow"
+		}
 		ms[i].TargetPath, _ = a.Store.Path(ms[i].ParentID)
 		if j, e := jobScan(a.Store.DB.QueryRow(`SELECT `+jobCols+` FROM jobs WHERE kind='teldrive_scan' AND json_extract(data,'$.monitor_id')=? ORDER BY created DESC,rowid DESC LIMIT 1`, ms[i].ID)); e == nil {
 			ms[i].LastJob = &j
@@ -109,6 +114,7 @@ type telDriveInput struct {
 	FolderPath  string `json:"folder_path"`
 	ParentID    string `json:"parent_id"`
 	AutoMinutes int    `json:"auto_minutes"`
+	Repair      string `json:"repair"`
 	Page        int    `json:"page"`
 }
 
@@ -206,20 +212,36 @@ func (a *App) telDriveSave(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.jobMu.Lock()
 	defer a.jobMu.Unlock()
+	if v.Repair != "" && v.Repair != "follow" && v.Repair != "auto" && v.Repair != "off" {
+		return fail(400, "无效的补回策略")
+	}
+	tx, e := a.Store.DB.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
 	if v.ID == "" {
 		var count int
-		if e = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM teldrive_monitors WHERE base_url=? AND folder_id=? AND parent_id=?`, c.Base, v.FolderID, v.ParentID).Scan(&count); e != nil {
+		if e = tx.QueryRow(`SELECT COUNT(*) FROM teldrive_monitors WHERE base_url=? AND folder_id=? AND parent_id=?`, c.Base, v.FolderID, v.ParentID).Scan(&count); e != nil {
 			return e
 		}
 		if count > 0 {
 			return fail(409, "该来源和目标已有监控规则")
 		}
 		v.ID = ID()
-		_, e = a.Store.DB.Exec(`INSERT INTO teldrive_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`, v.ID, v.Name, c.Base, v.FolderID, v.FolderPath, v.ParentID, secret, v.AutoMinutes, 0, now())
+		_, e = tx.Exec(`INSERT INTO teldrive_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`, v.ID, v.Name, c.Base, v.FolderID, v.FolderPath, v.ParentID, secret, v.AutoMinutes, 0, now())
 	} else {
-		_, e = a.Store.DB.Exec(`UPDATE teldrive_monitors SET name=?,secret=?,auto_minutes=? WHERE id=?`, v.Name, secret, v.AutoMinutes, v.ID)
+		_, e = tx.Exec(`UPDATE teldrive_monitors SET name=?,secret=?,auto_minutes=? WHERE id=?`, v.Name, secret, v.AutoMinutes, v.ID)
 	}
 	if e != nil {
+		return e
+	}
+	if v.Repair != "" {
+		if e = setTx(tx, "repair:"+v.ID, v.Repair); e != nil {
+			return e
+		}
+	}
+	if e = tx.Commit(); e != nil {
 		return e
 	}
 	a.notify()
@@ -306,7 +328,12 @@ func (a *App) scanTelDrive(ctx context.Context, remote pikpak.Provider, j *Job, 
 		}
 		// Existing sources remain repairable even if their old local folder or
 		// the TelDrive listing no longer contains them.
-		recovered, e = a.enqueueTelDriveMissing(ctx, j, m.ID)
+		e = a.finishScan(ctx, j, d, m.ID)
+		for _, g := range d.ScanReport {
+			if g.Mode == "自动补回" {
+				recovered += g.Count
+			}
+		}
 		if e != nil {
 			return e
 		}
@@ -351,6 +378,10 @@ func (a *App) scanTelDrive(ctx context.Context, remote pikpak.Provider, j *Job, 
 		parents[m.FolderID] = m.ParentID
 	} else {
 		d.Problems["target"] = "原同步目标已删除，暂停新资源登记；已移出资源仍按当前位置检查和恢复"
+	}
+	var repair string
+	if e = tx.QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key=?),'follow')`, "repair:"+m.ID).Scan(&repair); e != nil {
+		return e
 	}
 	queued, existing := 0, 0
 	directories := []string{}
@@ -420,7 +451,7 @@ func (a *App) scanTelDrive(ctx context.Context, remote pikpak.Provider, j *Job, 
 			if e = tx.QueryRow(`SELECT COUNT(*) FROM bindings WHERE account_id=? AND node_id=? AND remote_id<>''`, j.AccountID, id).Scan(&bound); e != nil {
 				return e
 			}
-			if _, pending := operations[id]; bound == 0 && !pending && !moving[id] {
+			if _, pending := operations[id]; bound == 0 && !pending && !moving[id] && (foundID == "" || repair != "off") {
 				directories = append(directories, id)
 			}
 			continue
@@ -453,7 +484,7 @@ func (a *App) scanTelDrive(ctx context.Context, remote pikpak.Provider, j *Job, 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if remoteID != "" {
+		if remoteID != "" || (foundID != "" && repair == "off") {
 			existing++
 			continue
 		}

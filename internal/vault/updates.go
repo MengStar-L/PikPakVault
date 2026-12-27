@@ -19,6 +19,8 @@ type updateInfo struct {
 	Available  bool            `json:"available"`
 	CanInstall bool            `json:"can_install"`
 	Reason     string          `json:"reason"`
+	Auto       bool            `json:"auto"`
+	Success    int64           `json:"success"`
 	Checked    int64           `json:"checked"`
 	Error      string          `json:"error"`
 	Release    *update.Release `json:"release"`
@@ -37,6 +39,8 @@ func (a *App) updateInfo() updateInfo {
 		v.Available = update.Newer(v.Release.Tag, Version)
 	}
 	_ = json.Unmarshal([]byte(a.Store.Get("update_checked")), &v.Checked)
+	v.Auto = a.Store.Get("update_auto") == "true"
+	_ = json.Unmarshal([]byte(a.Store.Get("update_success")), &v.Success)
 	v.Error = a.Store.Get("update_error")
 	return v
 }
@@ -45,18 +49,63 @@ func (a *App) updatesStatus(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 func (a *App) updatesCheck(w http.ResponseWriter, r *http.Request) error {
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	release, e := update.NewClient().Release(ctx, "")
-	_ = a.Store.Set("update_checked", jsonText(now()))
-	if e != nil {
-		_ = a.Store.Set("update_error", e.Error())
-	} else {
-		_ = a.Store.Set("update_error", "")
-		_ = a.Store.Set("update_release", jsonText(release))
+	if e := a.refreshRelease(r.Context(), false); e != nil {
+		return e
 	}
 	writeJSON(w, 200, a.updateInfo())
 	return nil
+}
+func (a *App) checkUpdatesDaily(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		a.dataMu.RLock()
+		if !updatePending() && a.Store.Get("import_review_required") != "true" && a.Store.Get("update_auto") == "true" {
+			_ = a.refreshRelease(ctx, true)
+		}
+		a.dataMu.RUnlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+func (a *App) refreshRelease(parent context.Context, auto bool) error {
+	if !a.updateMu.TryLock() {
+		return fail(409, "正在检查更新")
+	}
+	defer a.updateMu.Unlock()
+	var last int64
+	_ = json.Unmarshal([]byte(a.Store.Get("update_checked")), &last)
+	if auto && now()-last < 86400 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	release, e := update.NewClient().Release(ctx, "")
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	ts := jsonText(now())
+	values := map[string]string{"update_checked": ts, "update_error": ""}
+	if e != nil {
+		values["update_error"] = e.Error()
+	} else {
+		values["update_success"] = ts
+		values["update_release"] = jsonText(release)
+	}
+	tx, err := a.Store.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for key, v := range values {
+		if err = setTx(tx, key, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 func (a *App) updatesInstall(w http.ResponseWriter, r *http.Request) error {
 	var v struct {

@@ -19,11 +19,11 @@ func TestFolderCreateRejectsDeletedAncestorAndAllowsRestoredPath(t *testing.T) {
 		}
 	}
 	// A picker can retain the child ID while another view deletes its tree.
-	if w := request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{"parent"}, "action": "trash"}, "test-csrf"); w.Code != 200 {
+	if w := request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{"parent"}, "action": "trash"}, "test-csrf"); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	// Restoring an individual descendant does not restore its deleted ancestor.
-	if w := request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{"child"}, "action": "restore"}, "test-csrf"); w.Code != 200 {
+	if w := request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{"child"}, "action": "restore"}, "test-csrf"); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	child, e := a.Store.Node("child", "a")
@@ -46,7 +46,7 @@ func TestFolderCreateRejectsDeletedAncestorAndAllowsRestoredPath(t *testing.T) {
 	if e = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs`).Scan(&jobsAfter); e != nil || jobsAfter != jobsBefore {
 		t.Fatal("rejected creation queued remote work", jobsAfter, jobsBefore, e)
 	}
-	if w = request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{"parent"}, "action": "restore"}, "test-csrf"); w.Code != 200 {
+	if w = request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{"parent"}, "action": "restore"}, "test-csrf"); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	w = request(t, h, "POST", "/api/v1/files", payload, "test-csrf")

@@ -45,7 +45,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func decode(r *http.Request, v any) error {
-	d := json.NewDecoder(io.LimitReader(r.Body, 2<<20))
+	limit := int64(2 << 20)
+	if _, ok := v.(*fileCommand); ok {
+		limit = 32 << 20
+	}
+	d := json.NewDecoder(io.LimitReader(r.Body, limit))
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
 		return fail(400, "Invalid request body")
@@ -266,7 +270,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	})
 }
 
-var Version = "0.3.17"
+var Version = "0.3.18"
 
 func (a *App) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -373,7 +377,7 @@ func (a *App) summary(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	_ = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running','waiting','retry')`).Scan(&tasks)
-	writeJSON(w, 200, map[string]any{"count": count, "folders": folders, "bytes": bytes, "missing": missing, "tasks": tasks, "active_account": a.active(), "last_scan": a.Store.Get("last_scan"), "version": Version})
+	writeJSON(w, 200, map[string]any{"count": count, "folders": folders, "bytes": bytes, "missing": missing, "tasks": tasks, "active_account": account, "last_scan": a.Store.Get("last_scan"), "scan": a.scanInfo(account), "version": Version})
 	return nil
 }
 func (a *App) accountsList(w http.ResponseWriter, r *http.Request) error {
@@ -519,25 +523,37 @@ func (a *App) accountUpdate(w http.ResponseWriter, r *http.Request) error {
 }
 func (a *App) accountActivate(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	ac, e := a.Store.Account(id)
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	a.jobMu.Lock()
+	defer a.jobMu.Unlock()
+	desired := a.rootPath()
+	tx, e := a.Store.DB.BeginTx(r.Context(), nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	ac, e := accountScan(tx.QueryRow(`SELECT `+accountCols+` FROM accounts WHERE id=?`, id))
 	if e != nil {
 		return e
 	}
 	if ac.Identity == "" || ac.Status != "ready" {
-		return fail(409, "Verify this account before activating it")
+		return fail(409, "请先验证账号")
 	}
-	a.gate.Lock()
-	old := a.active()
-	e = a.Store.Set("active_account", id)
-	if e == nil && old != id {
-		_, e = a.Store.DB.Exec(`UPDATE jobs SET state='paused',message='Account switched' WHERE account_id=? AND state IN ('queued','waiting','retry') AND kind<>'verify'`, old)
+	old := a.activeFromTx(tx)
+	if e = setTx(tx, "active_account", id); e != nil {
+		return e
 	}
-	a.gate.Unlock()
+	if old != id {
+		if _, e = tx.Exec(`UPDATE jobs SET state='paused',message='账号已切换' WHERE account_id=? AND state IN ('queued','waiting','retry') AND kind<>'verify'`, old); e != nil {
+			return e
+		}
+	}
+	j, e := enqueueTx(tx, id, "root", "调整专用目录 · "+desired, JobData{RootPath: desired})
 	if e != nil {
 		return e
 	}
-	j, e := a.Store.NewJob(id, "root", "调整专用目录 · "+a.rootPath(), JobData{RootPath: a.rootPath()})
-	if e != nil {
+	if e = tx.Commit(); e != nil {
 		return e
 	}
 	a.Store.Event("account_switched", id)
@@ -566,14 +582,17 @@ func (a *App) accountVerify(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
-	account := a.active()
+
 	previews := a.Store.Get("folder_previews") == "true" && r.URL.Query().Get("transfers") != "0"
 	tx, e := a.Store.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
+	account := a.activeFromTx(tx)
 	q := r.URL.Query()
+	scoped := q.Get("scope") == "folder" && q.Get("search") != "" && (q.Get("view") == "files" || q.Get("view") == "")
+	snapshot := q.Get("snapshot") == "1"
 	view := q.Get("view")
 	parent := q.Get("parent")
 	if parent == "" {
@@ -606,6 +625,10 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 			where += ` AND n.parent_id=?`
 			args = append(args, parent)
 		}
+	}
+	if scoped {
+		where += ` AND n.parent_id IN (WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT c.id FROM nodes c JOIN tree t ON c.parent_id=t.id WHERE c.kind='folder' AND c.trashed=0) SELECT id FROM tree)`
+		args = append(args, parent)
 	}
 	if search := q.Get("search"); search != "" {
 		where += ` AND instr(lower(n.name),lower(?))>0`
@@ -648,6 +671,35 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 		}
 		pending = folders
 	}
+	folders := map[string]Node{}
+	if q.Get("search") != "" {
+		rows, e := tx.Query("SELECT id,parent_id,name FROM nodes WHERE kind='folder'")
+		if e != nil {
+			return e
+		}
+		for rows.Next() {
+			var n Node
+			if e = rows.Scan(&n.ID, &n.ParentID, &n.Name); e != nil {
+				rows.Close()
+				return e
+			}
+			folders[n.ID] = n
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		if scoped {
+			filtered := pending[:0]
+			for _, n := range pending {
+				if underFolder(folders, n.ParentID, parent) {
+					filtered = append(filtered, n)
+				}
+			}
+			pending = filtered
+		}
+	}
 	operations, e := nodeJobs(tx, account)
 	if e != nil {
 		return e
@@ -659,6 +711,10 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 	}
 	// Pin unfinished imports ahead of saved files while retaining one consistent
 	// page size and total for virtual scrolling, including pages of only imports.
+	if snapshot {
+		page = 0
+		limit = total + len(pending) + 1
+	}
 	start := min(page*limit, len(pending))
 	end := min(page*limit+limit, len(pending))
 	out := append([]Node{}, pending[start:end]...)
@@ -699,6 +755,21 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
+	if snapshot {
+		items := []map[string]any{}
+		for _, n := range out {
+			if n.Transfer == nil {
+				items = append(items, map[string]any{"id": n.ID, "parent_id": n.ParentID, "name": n.Name, "kind": n.Kind, "size": n.Size, "revision": n.Revision, "state": n.State})
+			}
+		}
+		writeJSON(w, 200, map[string]any{"account_id": account, "items": items, "skipped": len(out) - len(items)})
+		return nil
+	}
+	if q.Get("search") != "" {
+		for i, n := range out {
+			out[i].ParentPath = nodePath(folders, n.ParentID)
+		}
+	}
 	breadcrumbs := []map[string]string{}
 	id := parent
 	seen := map[string]bool{}
@@ -721,7 +792,7 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 			return e
 		}
 	}
-	writeJSON(w, 200, map[string]any{"files": out, "total": total + len(pending), "page": page, "limit": limit, "breadcrumbs": breadcrumbs, "transferring": len(transfers)})
+	writeJSON(w, 200, map[string]any{"account_id": account, "files": out, "total": total + len(pending), "page": page, "limit": limit, "breadcrumbs": breadcrumbs, "transferring": len(transfers)})
 	return nil
 }
 func enqueueTx(tx *sql.Tx, account, kind, title string, d JobData) (Job, error) {
@@ -748,8 +819,9 @@ func (a *App) target(id string) error {
 }
 func (a *App) folderCreate(w http.ResponseWriter, r *http.Request) error {
 	var v struct {
-		Name     string `json:"name"`
-		ParentID string `json:"parent_id"`
+		Account  *string `json:"account_id"`
+		Name     string  `json:"name"`
+		ParentID string  `json:"parent_id"`
 	}
 	if e := decode(r, &v); e != nil {
 		return e
@@ -765,6 +837,9 @@ func (a *App) folderCreate(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	defer tx.Rollback()
+	if v.Account != nil && *v.Account != a.activeFromTx(tx) {
+		return fail(409, "账号已切换，请重新选择")
+	}
 	// Validate in the same transaction as insertion: the picker may hold a stale
 	// path after this folder or one of its ancestors was moved to the recycle bin.
 	var parentKind string
@@ -827,134 +902,6 @@ func (a *App) fileDetail(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"file": n, "path": p, "source": src})
-	return nil
-}
-func (a *App) filesAction(w http.ResponseWriter, r *http.Request) error {
-	var v struct {
-		IDs      []string `json:"ids"`
-		Action   string   `json:"action"`
-		Name     string   `json:"name"`
-		ParentID string   `json:"parent_id"`
-		Favorite bool     `json:"favorite"`
-		Confirm  bool     `json:"confirm"`
-	}
-	if e := decode(r, &v); e != nil {
-		return e
-	}
-	if len(v.IDs) == 0 || len(v.IDs) > 500 {
-		return fail(400, "Select between 1 and 500 items")
-	}
-	if contains(v.IDs, "root") {
-		return fail(400, "Cannot modify the library root")
-	}
-	selected := map[string]bool{}
-	for _, id := range v.IDs {
-		if _, e := a.Store.Node(id, a.active()); e != nil {
-			return e
-		}
-		selected[id] = true
-	}
-	nodes, e := a.Store.Descendants(v.IDs, a.active())
-	if e != nil {
-		return e
-	}
-	if v.Action == "rename" {
-		if len(v.IDs) != 1 {
-			return fail(400, "Rename one item at a time")
-		}
-		if e = ValidName(v.Name); e != nil {
-			return fail(400, e.Error())
-		}
-	}
-	if v.Action == "move" {
-		if e = a.target(v.ParentID); e != nil {
-			return e
-		}
-		for _, n := range nodes {
-			if n.ID == v.ParentID {
-				return fail(400, "Cannot move a directory into itself")
-			}
-		}
-	}
-	if v.Action == "purge" {
-		if !v.Confirm {
-			return fail(400, "Confirm permanent removal of backup records")
-		}
-		var busy int
-		_ = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running','waiting','retry','paused','attention')`).Scan(&busy)
-		if busy > 0 {
-			return fail(409, "Finish or cancel outstanding tasks before permanently removing records")
-		}
-		for _, n := range nodes {
-			if !n.Trashed {
-				return fail(400, "Only recycle-bin records can be permanently removed")
-			}
-		}
-	}
-	a.gate.RLock()
-	defer a.gate.RUnlock()
-	tx, e := a.Store.DB.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	account := a.activeFromTx(tx)
-	for _, n := range nodes {
-		switch v.Action {
-		case "favorite":
-			if selected[n.ID] {
-				_, e = tx.Exec(`UPDATE nodes SET favorite=?,modified=? WHERE id=?`, v.Favorite, now(), n.ID)
-			}
-		case "rename", "move":
-			if selected[n.ID] {
-				p, name := n.ParentID, n.Name
-				if v.Action == "rename" {
-					name = v.Name
-				} else {
-					p = v.ParentID
-				}
-				var collision int
-				_ = tx.QueryRow(`SELECT COUNT(*) FROM nodes WHERE parent_id=? AND name=? AND id<>? AND trashed=0`, p, name, n.ID).Scan(&collision)
-				if collision > 0 {
-					return fail(409, "Destination already contains this name")
-				}
-				_, e = tx.Exec(`UPDATE nodes SET parent_id=?,name=?,modified=?,revision=revision+1 WHERE id=?`, p, name, now(), n.ID)
-				if e == nil {
-					_, e = tx.Exec(`UPDATE bindings SET state='drift' WHERE node_id=? AND state='present'`, n.ID)
-				}
-			}
-		case "trash", "restore":
-			trashed := v.Action == "trash"
-			_, e = tx.Exec(`UPDATE nodes SET trashed=?,modified=?,revision=revision+1 WHERE id=?`, trashed, now(), n.ID)
-		case "purge":
-			_, e = tx.Exec(`DELETE FROM nodes WHERE id=?`, n.ID)
-		default:
-			return fail(400, "Unknown file action")
-		}
-		if e != nil {
-			return e
-		}
-	}
-	var j Job
-	if v.Action != "favorite" && v.Action != "purge" {
-		kind := "sync"
-		if v.Action == "trash" {
-			kind = "trash"
-		}
-		if v.Action == "restore" {
-			kind = "recover"
-		}
-		j, e = enqueueTx(tx, account, kind, v.Action+" · "+strconv.Itoa(len(v.IDs))+" items", JobData{NodeIDs: v.IDs})
-		if e != nil {
-			return e
-		}
-	}
-	if e = tx.Commit(); e != nil {
-		return e
-	}
-	a.Store.Event("files", map[string]any{"action": v.Action, "ids": v.IDs})
-	a.notify()
-	writeJSON(w, 200, map[string]any{"ok": true, "job": j})
 	return nil
 }
 func (a *App) played(w http.ResponseWriter, r *http.Request) error {
@@ -1148,18 +1095,6 @@ func (a *App) sourceUpdate(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
-func (a *App) jobsList(w http.ResponseWriter, r *http.Request) error {
-	jobs, e := a.Store.Jobs()
-	if e != nil {
-		return e
-	}
-	summary := jobRetrySummary{AccountID: a.active()}
-	if e = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE account_id=? AND state IN `+retryableJobStates, summary.AccountID).Scan(&summary.Count); e != nil {
-		return e
-	}
-	writeJSON(w, 200, map[string]any{"jobs": jobs, "retry_summary": summary})
-	return nil
-}
 func (a *App) jobDetail(w http.ResponseWriter, r *http.Request) error {
 	j, e := a.Store.Job(r.PathValue("id"))
 	if e != nil {
@@ -1167,7 +1102,7 @@ func (a *App) jobDetail(w http.ResponseWriter, r *http.Request) error {
 	}
 	var d JobData
 	_ = json.Unmarshal(j.Data, &d)
-	writeJSON(w, 200, map[string]any{"job": j, "problems": d.Problems, "transfers": d.Transfers, "cleanup_results": d.CleanupResults})
+	writeJSON(w, 200, map[string]any{"job": j, "problems": d.Problems, "transfers": d.Transfers, "cleanup_results": d.CleanupResults, "scan_report": d.ScanReport})
 	return nil
 }
 func (a *App) jobAction(w http.ResponseWriter, r *http.Request) error {
@@ -1273,11 +1208,7 @@ func (a *App) scanCreate(w http.ResponseWriter, r *http.Request) error {
 	if a.active() == "" {
 		return fail(409, "Connect an account first")
 	}
-	account := a.active()
-	if !a.accountJobAllowed(account, "scan") {
-		return a.accountFailure(account)
-	}
-	j, e := a.Store.NewJob(account, "scan", "检查资源可用性", JobData{})
+	j, e := a.requestScan(false)
 	if e != nil {
 		return e
 	}
@@ -1464,6 +1395,7 @@ func (a *App) settingsGet(w http.ResponseWriter, r *http.Request) error {
 }
 func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 	var v struct {
+		UpdateAuto      *bool   `json:"update_auto"`
 		ScanMinutes     *int    `json:"scan_minutes"`
 		ProxyDefault    *bool   `json:"proxy_default"`
 		FolderPreviews  *bool   `json:"folder_previews"`
@@ -1506,6 +1438,9 @@ func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	values := map[string]string{}
+	if v.UpdateAuto != nil {
+		values["update_auto"] = strconv.FormatBool(*v.UpdateAuto)
+	}
 	if v.ScanMinutes != nil {
 		values["scan_minutes"] = strconv.Itoa(*v.ScanMinutes)
 	}

@@ -12,7 +12,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/auth/setup` | `{token, password}`，仅首次初始化 |
 | POST `/auth/login` | `{password}` |
 | POST `/auth/logout` | 注销当前会话 |
-| GET `/summary` | 本地计数、缺失计数、任务数、活动账号、最近检查 |
+| GET `/summary` | 本地计数、缺失计数、任务数、活动账号、全站历史 `last_scan` 和当前账号 `scan:{last,next,error,phase,job?}` |
 | GET `/accounts` | `{accounts, active_id}`，不含凭据 |
 | POST `/accounts` | `{name, username?, password?, refresh_token?, access_token?, device_id?, captcha_token?}`，创建后异步验证 |
 | PATCH `/accounts/{id}` | 同上；凭据更新验证身份后提交，不能替换为另一个用户 |
@@ -20,23 +20,23 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/accounts/{id}/verification` | `{callback_url}`，创建短期人工验证会话，返回 `{url,expires_at}`；返回地址仅允许同源 `/account-verification` |
 | POST `/accounts/verification/complete` | `{state,captcha_token,expires_in}`，消费一次性会话并核验身份和容量；通过后返回 `{account_id}`，暂停任务仍需手动继续 |
 | POST `/accounts/{id}/activate` | 切换活动账号，暂停旧账号任务，安排准备根目录 |
-| GET `/files` | 查询参数 `parent=root`, `view`, `search`, `sort`, `direction`, `page=0`, `limit=100`（最大 500），返回 `{files,total,page,limit,breadcrumbs,transferring}`；`transfers=0` 排除尚未登记的传输项目 |
+| GET `/files` | `parent=root`、`view`、`search`、`scope=folder`（当前及子目录）、`sort`、`direction`、`page=0`、`limit=100`（最大 500）。返回 `account_id`、`files`、`total`、`page`、`limit`、`breadcrumbs`、`transferring`。搜索附 `parent_path`。`snapshot=1` 返回全部匹配的 `items`、`account_id` 和传输跳过数 `skipped`。 |
 | POST `/files` | `{name,parent_id}` 新建逻辑文件夹及持久化远端任务 |
 | GET `/files/{id}` | `{file,path,source}`，不包含分享提取码 |
-| POST `/files/action` | `{ids,action,name?,parent_id?,favorite?,confirm?}`；action 为 rename/move/favorite/trash/restore/purge |
+| POST `/files/action` | `{account_id,ids,action,name?,parent_id?,favorite?,batch?,revisions?}`。支持 rename/move/favorite/trash/restore/purge。purge 先传 `preview:true` 获取 paths、folders、files、snapshot，再传 `confirm:true` 和 snapshot。批处理返回 succeeded、skipped 和按 ID 列出的 failed。 |
 | PATCH `/files/{id}/position` | `{position}`，秒；同时更新最近使用时间 |
 | POST `/imports/preview` | `{link,pass_code?}`，返回分享递归清单 |
 | POST `/imports` | `{items:[{link,pass_code?,parent_id?,selected?:[顶层分享文件ID],preview?:[Entry]}]}`，每次最多 100 个来源；preview 仅用于显示已选分享项目，不作为恢复或核验依据 |
 | PUT `/sources/{id}` | `{link,pass_code?,selected?}`，更新来源，保留原逐文件清单 |
-| GET `/jobs` | 最多 500 条任务，优先显示排队和执行中的任务，再显示最近历史；另返回 `retry_summary:{account_id,count}`，count 为当前账号全部可请求重试状态的任务数，不受 500 条限制，实际排队数以批量接口响应为准 |
-| GET `/jobs/{id}` | 任务、逐文件问题、转存阶段及归属信息 |
+| GET `/jobs` | `account`、`search`、`status`（all/running/completed/failed）、`page`（从 0 开始）、`limit`（默认及上限 500）。返回 `jobs,total,counts,retry_summary:{account_id,count,snapshot}`。重试范围限当前账号。 |
+| GET `/jobs/{id}` | 任务、逐文件问题、转存阶段、归属信息及 `scan_report` 各来源的补回方式、数量和字节数。 |
 | 任务字段 `wait_reason` | `state=waiting` 且 `wait_reason=disk_space` 表示等待本地磁盘空间，`next_run` 为下次本地检查时间；不会将其计为失败或消耗网络重试次数 |
-| POST `/jobs/retry-all` | `{account_id}` 必须与当前活动账号一致；继续其所有 failed/partial/attention/paused 原任务，返回 restarted/skipped/skipped_reasons/message，保留缓存及上传会话；不受列表条数限制 |
+| POST `/jobs/retry-all` | `{account_id,filter:{account,search,status},snapshot}`。筛选范围变化返回 409。只传 `account_id` 兼容旧版全量重试。保留缓存及上传会话，返回 restarted/skipped/skipped_reasons/message。 |
 | POST `/jobs/{id}/{action}` | pause/cancel/retry/associate；associate 输入 `{source_id?,remote_ids:[]}` |
-| POST `/scans` | 创建完整检查任务 |
+| POST `/scans` | 返回可复用的检查任务，无任务时创建。接纳同名目录时保留强制全量核对。 |
 | POST `/recovery/preview` | `{ids:[]}`；空数组表示全部，返回容量估算、方法与冲突 |
 | POST `/recovery` | `{ids:[],account_id:"预览返回的账号 ID",confirm:true}`，只对非回收站且未确认存在的条目创建任务 |
-| GET/PATCH `/settings` | `{scan_minutes?,proxy_default?,folder_previews?,root_path?,current_password?,new_password?}`。PATCH 只更新提交的字段。`0` 关闭定期检查，`false` 关闭对应开关。修改密码须同时提交当前密码和新密码。 |
+| GET/PATCH `/settings` | `{update_auto?,scan_minutes?,proxy_default?,folder_previews?,root_path?,current_password?,new_password?}`。PATCH 只更新提交的字段。`0` 关闭定期检查，`false` 关闭对应开关。修改密码须同时提交当前密码和新密码。 |
 | GET `/export` | 来源与目录 JSON 下载，不含密码、令牌、提取码 |
 | POST `/backup` | 下载包含数据库与主密钥的 ZIP 快照 |
 | GET `/files/{id}/media` | 新鲜的原文件/媒体选项及播放进度 |
@@ -88,7 +88,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 - `POST /data/import/commit`：`{id, confirm:true, current_password}`，事务替换所有业务表，保留导入前备份；要求重新登录。
 - 初始化使用 `/auth/import/preview` 与 `/auth/import/commit`，附 `X-Setup-Token`，无需当前密码，仅在未初始化时有效。
 - `POST /data/resume`：用户核对后解除导入维护标记，允许后台调度；暂停任务仍需手动继续。
-- `GET /updates`：当前版本、更新仓库、上次检查、可用版本、安装能力及持久化更新状态。
+- `GET /updates`：当前版本、更新仓库、每日检查开关 `auto`、最近尝试 `checked`、最近成功 `success`、检查错误 `error`、可用版本、安装能力及持久化更新状态。
 - `POST /updates/check`：检查 GitHub 最新正式 Release；网络错误保留原因。
 - `POST /updates/install`：`{tag, confirm:true}`，仅 systemd 安装可用，返回 202；后续轮询状态。
 - 更新阶段：queued → downloading → stopping → installing → verifying → completed；失败为 failed / rolled_back，恢复失败保持 rolling_back 以便独立服务重试。
@@ -102,7 +102,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | GET | `/teldrive` | 监控列表、目标路径、最近扫描任务、当前账号 |
 | POST | `/teldrive/browse` | 使用 `base_url`、`token`、`folder_id`、`page` 浏览来源；已有监控可传 `id` 并留空 token |
 | POST | `/teldrive` | 新建；字段 `name`、`base_url`、`token`、`folder_id`、`folder_path`、`parent_id`、`auto_minutes` |
-| PATCH | `/teldrive/{id}` | 修改名称、认证与周期；来源和目标必须与原规则一致 |
+| PATCH | `/teldrive/{id}` | 修改名称、认证、周期与 `repair` 策略（follow/auto/off）；来源和目标必须与原规则一致 |
 | POST | `/teldrive/{id}/sync` | 扫描并排队上传，202 返回绑定当前账号的任务；重复提交返回已有活跃扫描 |
 
 `auto_minutes=0` 仅手动，开启范围 5–10080。来源 `folder_id=""` 表示 TelDrive 根目录，目标 `parent_id="root"` 表示本资源库根目录。任务类型为 `teldrive_scan` 和 `teldrive_upload`，控制与进度复用现有 jobs、SSE 和文件传输状态接口。

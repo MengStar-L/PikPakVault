@@ -341,9 +341,9 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
                 <ChevronRight size={15} />
               </Link>
               <div>
-                <span>全站最近检查</span>
+                <span>当前账号最近检查</span>
                 <strong>
-                  {summary.data?.last_scan ? dateTime(Number(summary.data.last_scan)) : summary.data ? '尚无记录' : '—'}
+                  {summary.data?.scan?.last ? dateTime(summary.data.scan.last) : summary.data ? '尚无记录' : '—'}
                 </strong>
               </div>
             </div>

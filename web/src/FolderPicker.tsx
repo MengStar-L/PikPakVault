@@ -1,3 +1,4 @@
+import { useAccounts } from './AccountHealth'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEventHandler, ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,7 +10,7 @@ import { api } from './api'
 import type { FilesResult } from './api'
 
 type Crumb = FilesResult['breadcrumbs'][number]
-type FolderEdit = { kind: 'create' | 'rename' | 'trash'; id: string; name: string }
+type FolderEdit = { account:string; kind: 'create' | 'rename' | 'trash'; id: string; name: string }
 const pageSize = 100
 export const folderPath = (crumbs: Crumb[]) => ['我的文件', ...crumbs.map(c => c.name)].join(' / ')
 
@@ -58,6 +59,7 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
   const [hint, setHint] = useState<{ id: string; crumbs: Crumb[] } | null>(null)
   const [direction, setDirection] = useState(1)
   const q = useFolderPage(current, page)
+ const accounts=useAccounts()
   const client = useQueryClient()
   const firstPage = client.getQueryData<FilesResult>(['picker', current, 0])
   const [editing, setEditing] = useState<FolderEdit | null>(null)
@@ -119,7 +121,7 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
 
   function edit(kind: FolderEdit['kind'], id = current, label = name) {
     if (submitting.current) return
-    setEditing({ kind, id, name: label }); setDraft(kind === 'create' ? '' : label); setError('')
+    const account=(q.data??firstPage)?.account_id;if(account===undefined)return;setEditing({account, kind, id, name: label }); setDraft(kind === 'create' ? '' : label); setError('')
   }
   async function saveFolder() {
     if (!editing || submitting.current || (editing.kind !== 'trash' && !draft.trim())) return
@@ -128,10 +130,10 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
     try {
       let created = ''
       if (operation.kind === 'create') {
-        const result = await api<{ id: string }>('/files', { parent_id: origin, name: nextName })
+        const result = await api<{ id: string }>('/files', {account_id:operation.account, parent_id: origin, name: nextName })
         created = result.id
       } else {
-        await api('/files/action', { ids: [operation.id], action: operation.kind, ...(operation.kind === 'rename' ? { name: nextName } : {}) })
+        await api('/files/action', { account_id:operation.account,ids: [operation.id], action: operation.kind, ...(operation.kind === 'rename' ? { name: nextName } : {}) })
       }
       await client.cancelQueries({ queryKey: ['picker'] })
       // Apply known local results before refetching, including inactive breadcrumb caches.
@@ -144,7 +146,7 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
         let next = trail
         if (created) {
           next = [...trail, { id: created, name: nextName }]
-          client.setQueryData<FilesResult>(['picker', created, 0], { files: [], breadcrumbs: next, total: 0, page: 0, limit: pageSize })
+          client.setQueryData<FilesResult>(['picker', created, 0], {account_id:operation.account, files: [], breadcrumbs: next, total: 0, page: 0, limit: pageSize })
         } else if (operation.kind === 'trash' && operation.id === origin) next = trail.slice(0, -1)
         else if (operation.kind === 'rename') next = trail.map(c => c.id === operation.id ? { ...c, name: nextName } : c)
         const id = next.at(-1)?.id || 'root'
@@ -183,7 +185,7 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
     </div>
     <AnimatePresence initial={false} mode="wait">{editing && <FolderEditor deleting={editing.kind === 'trash'} reduce={reduce} key={`${editing.kind}:${editing.id}`}
       onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); e.stopPropagation(); void saveFolder() } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!busy) { setEditing(null); setError('') } } }}>
-      <div className="picker-editor-inner"><div className="picker-editor-heading"><strong>{editing.kind === 'create' ? '新建文件夹' : editing.kind === 'rename' ? '重命名文件夹' : '移到回收站？'}</strong><button type="button" aria-label="取消文件夹操作" disabled={busy} onClick={() => { setEditing(null); setError('') }}><X size={15}/></button></div>
+      <div className="picker-editor-inner"><div className="picker-editor-heading"><strong>{accounts.data?.accounts.find(a=>a.id===editing.account)?.name||editing.account||"未连接账号"} · {editing.kind === 'create' ? '新建文件夹' : editing.kind === 'rename' ? '重命名文件夹' : '移到回收站？'}</strong><button type="button" aria-label="取消文件夹操作" disabled={busy} onClick={() => { setEditing(null); setError('') }}><X size={15}/></button></div>
         {editing.kind === 'trash' ? <p>“{editing.name}”及其中的内容将移到本地和当前账号的回收站，之后可以还原。{editing.id === current && '删除后将返回上一级目录。'}</p> : <input key={`${editing.kind}:${editing.id}`} autoFocus aria-label="文件夹名称" placeholder="输入文件夹名称" maxLength={300} value={draft} disabled={busy} onChange={e => setDraft(e.target.value)}/>}
         {error && <div role="alert" className="picker-edit-error">{error}</div>}
         <div className="picker-editor-actions"><button type="button" className="button secondary small" disabled={busy} onClick={() => { setEditing(null); setError('') }}>取消</button><button type="button" className={`button small ${editing.kind === 'trash' ? 'danger' : 'primary'}`} disabled={busy || (editing.kind !== 'trash' && !draft.trim())} onClick={() => void saveFolder()}>{busy && <LoaderCircle size={14} className="spin"/>}{editing.kind === 'create' ? '创建并进入' : editing.kind === 'rename' ? '保存名称' : '移到回收站'}</button></div>

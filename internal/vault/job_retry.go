@@ -10,6 +10,7 @@ import (
 const retryableJobStates = `('failed','partial','attention','paused')`
 
 type jobRetrySummary struct {
+	Snapshot  string `json:"snapshot"`
 	AccountID string `json:"account_id"`
 	Count     int    `json:"count"`
 }
@@ -76,7 +77,9 @@ func decodeRetryData(raw json.RawMessage, d *JobData) bool {
 
 func (a *App) jobsRetryAll(w http.ResponseWriter, r *http.Request) error {
 	var input struct {
-		AccountID string `json:"account_id"`
+		Filter    *jobFilter `json:"filter"`
+		Snapshot  string     `json:"snapshot"`
+		AccountID string     `json:"account_id"`
 	}
 	if err := decode(r, &input); err != nil {
 		return err
@@ -96,6 +99,20 @@ func (a *App) jobsRetryAll(w http.ResponseWriter, r *http.Request) error {
 	active := a.activeFromTx(tx)
 	if active != input.AccountID {
 		return fail(409, "当前账号已切换，请刷新任务列表后重试")
+	}
+	var match map[string]bool
+	if input.Filter != nil || input.Snapshot != "" {
+		if input.Filter == nil {
+			return fail(400, "缺少筛选范围")
+		}
+		var summary jobRetrySummary
+		match, summary, err = input.Filter.retrySet(tx, active)
+		if err != nil {
+			return err
+		}
+		if summary.Snapshot != input.Snapshot {
+			return fail(409, "可重试任务已变化，请重新确认")
+		}
 	}
 	account, err := accountScan(tx.QueryRow(`SELECT `+accountCols+` FROM accounts WHERE id=?`, active))
 	if err != nil {
@@ -137,6 +154,9 @@ func (a *App) jobsRetryAll(w http.ResponseWriter, r *http.Request) error {
 	skip := func(reason string) { result.Skipped++; result.SkippedReasons[reason]++ }
 	for _, j := range jobs {
 		if j.State != "failed" && j.State != "partial" && j.State != "attention" && j.State != "paused" {
+			continue
+		}
+		if match != nil && !match[j.ID] {
 			continue
 		}
 		if reason, e := a.retryJobGuard(j, active, account); e != nil {

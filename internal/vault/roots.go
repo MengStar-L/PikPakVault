@@ -248,7 +248,7 @@ func (a *App) resolveRoot(ctx context.Context, c pikpak.Provider, account string
 		if _, err = tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "root_scan_pending:"+account, root.ID); err != nil {
 			return "", err
 		}
-		if _, err = enqueueTx(tx, account, "scan", "核对已转移的全部文件", JobData{}); err != nil {
+		if _, err = ensureScanTx(tx, account, true); err != nil {
 			return "", err
 		}
 	}

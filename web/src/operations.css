@@ -1,0 +1,116 @@
+.op-row,
+.op-list > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #596580;
+  padding: 10px 0;
+}
+.op-row {
+  flex: none;
+}
+.op-row :is(button:not(.button), select, input[type='search']),
+.op-list button,
+.locate-file {
+  border: 0;
+  border-radius: 9px;
+  background: #eef3ff;
+  color: #3854b9;
+  font: inherit;
+  padding: 7px 11px;
+  cursor: pointer;
+}
+.op-row button:not(.button):hover,
+.op-list button:hover,
+.locate-file:hover {
+  background: #dce6ff;
+}
+.op-row button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.op-row input[type='checkbox'],
+.op-list input {
+  accent-color: #465cdf;
+  vertical-align: middle;
+}
+.op-row label,
+.op-list label {
+  cursor: pointer;
+}
+.op-row select,
+.td-interval select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.op-list {
+  max-height: min(45vh, 430px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.op-list > div {
+  border-bottom: 1px solid #e9edf6;
+  overflow-wrap: anywhere;
+}
+.op-list > div span {
+  flex: 1;
+  min-width: 110px;
+}
+.op-list small {
+  font-size: 12px;
+}
+.op-row.selection-options {
+  padding: 0 0 9px;
+}
+.op-row.scan-line {
+  margin: 12px 0;
+  padding: 10px 16px;
+  background: #f1f5ff;
+  border-radius: 14px;
+}
+.scan-line strong {
+  color: #3047b3;
+}
+.scan-line span[role='alert'] {
+  color: #ac3d45;
+  overflow-wrap: anywhere;
+}
+.scan-line button {
+  margin-left: auto;
+}
+.file-info button.locate-file {
+  display: block;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: transparent;
+  padding: 0;
+  color: #465ac2;
+  text-align: left;
+}
+.file-info button.locate-file:hover {
+  text-decoration: underline;
+}
+.modal.operation-modal > :is(.op-row, .op-list, p, textarea) {
+  margin-inline: 22px;
+}
+.modal.operation-modal > p {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.modal.operation-modal > .op-row {
+  justify-content: flex-end;
+  padding-block: 16px;
+}
+.modal.operation-modal > textarea {
+  min-height: 80px;
+}
+.folder-row .grid:has(.status) button.locate-file {
+  max-width: calc(100% - 60px);
+}

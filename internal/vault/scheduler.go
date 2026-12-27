@@ -44,6 +44,8 @@ func (a *App) Run(ctx context.Context) {
 	defer tick.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait() // The service closes the database only after Run exits.
+	workers.Add(1)
+	go func() { defer workers.Done(); a.checkUpdatesDaily(ctx) }()
 	finished := make(chan string, 2)
 	busy := map[string]bool{}
 	for {

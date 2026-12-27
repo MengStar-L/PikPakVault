@@ -55,11 +55,11 @@ func TestAuthenticationCSRFAndMutations(t *testing.T) {
 		ID string `json:"id"`
 	}
 	json.Unmarshal(r.Body.Bytes(), &created)
-	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{created.ID}, "action": "move", "parent_id": created.ID}, "test-csrf")
+	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{created.ID}, "action": "move", "parent_id": created.ID}, "test-csrf")
 	if r.Code != 400 {
 		t.Fatalf("cycle allowed %d", r.Code)
 	}
-	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{created.ID}, "action": "trash"}, "test-csrf")
+	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{created.ID}, "action": "trash"}, "test-csrf")
 	if r.Code != 200 {
 		t.Fatalf("trash failed %s", r.Body.String())
 	}
@@ -67,7 +67,7 @@ func TestAuthenticationCSRFAndMutations(t *testing.T) {
 	if !strings.Contains(r.Body.String(), created.ID) {
 		t.Fatal("trash listing missing record")
 	}
-	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{created.ID}, "action": "restore"}, "test-csrf")
+	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{created.ID}, "action": "restore"}, "test-csrf")
 	if r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
@@ -75,7 +75,7 @@ func TestAuthenticationCSRFAndMutations(t *testing.T) {
 	if n.Trashed {
 		t.Fatal("restore did not retain local item")
 	}
-	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"ids": []string{"root"}, "action": "trash"}, "test-csrf")
+	r = request(t, h, "POST", "/api/v1/files/action", map[string]any{"account_id": a.active(), "ids": []string{"root"}, "action": "trash"}, "test-csrf")
 	if r.Code != 400 {
 		t.Fatal("root trash allowed")
 	}

@@ -9,7 +9,7 @@ import type { Account, Job } from './api'
 import { Confirm, EmptyState, ErrorState, FolderPicker, Loading, Modal, Status } from './components'
 import './teldrive.css'
 
-type Monitor = { id:string; name:string; base_url:string; folder_id:string; folder_path:string; parent_id:string; target_path:string; auto_minutes:number; last_run:number; last_job:Job|null }
+type Monitor = {repair:string; id:string; name:string; base_url:string; folder_id:string; folder_path:string; parent_id:string; target_path:string; auto_minutes:number; last_run:number; last_job:Job|null }
 type RemoteFile = { id:string; name:string; type:string; size:number }
 type RemotePage = { items:RemoteFile[]; meta:{ count:number; currentPage:number; totalPages:number } }
 const intervals = [0,5,15,30,60,180,360,1440]
@@ -44,7 +44,7 @@ export default function TelDrivePage() {
     {q.data && accounts.data && !active && <div className="warning-box"><Unplug size={18}/><span>连接并验证 PikPak 账号后即可开始同步。</span><Link to="/accounts">连接账号</Link></div>}
     {q.isLoading ? <Loading/> : q.error ? <ErrorState error={q.error} retry={()=>q.refetch()}/> : !q.data?.monitors.length ? <EmptyState icon={FolderSearch} title="暂无监控文件夹" description="添加监控后，可手动同步或设定检查间隔。"/> :
       <div className="td-monitors">{q.data.monitors.map((m,index)=><motion.article className="td-card" key={m.id} initial={reduce?false:{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{duration:.25,delay:Math.min(index*.04,.2)}}>
-        <div className="td-card-heading"><span className="td-folder-icon"><Folder size={23}/></span><h2>{m.name}</h2><span className={`td-mode ${m.auto_minutes?'automatic':''}`}><Timer size={13}/>{intervalLabel(m.auto_minutes)}</span></div>
+        <div className="td-card-heading"><span className="td-folder-icon"><Folder size={23}/></span><h2>{m.name}</h2><span className={`td-mode ${m.auto_minutes?'automatic':''}`}><Timer size={13}/>{intervalLabel(m.auto_minutes)} · {m.repair==="off"?"手动恢复":m.repair==="auto"?"自动补回":"随同步补回"}</span></div>
         <div className="td-paths"><div><small>TelDrive 来源</small><strong title={m.folder_path||'/'}>{m.folder_path||'/'}</strong><span>{m.base_url}</span></div><ArrowRight size={18}/><div><small>PikPak 资源库内路径</small><strong>{m.target_path||'我的文件'}</strong><span>位于设置中的云端保存目录下</span></div></div>
         <div className="td-last-run">{m.last_job?<><Status state={m.last_job.state}/><span>{m.last_job.message||'等待扫描目录'}</span></>:<span>尚未扫描 · 准备好后开始第一次同步</span>}</div>
         <footer><Link className="text-button" to="/tasks">查看传输任务<ChevronRight size={14}/></Link><button className="button secondary small" onClick={()=>setEditing(m)}><Settings2 size={15}/>配置</button><button className="button primary small" disabled={!!starting||active?.status!=='ready'} onClick={()=>sync(m)}>{starting===m.id?<LoaderCircle className="spin" size={15}/>:<RefreshCw size={15}/>}立即同步</button></footer>
@@ -61,6 +61,7 @@ function MonitorDialog({monitor,onClose}:{monitor:Monitor|null;onClose:()=>void}
   const [name,setName]=useState(monitor?.name||'Telegram 收藏')
   const [base,setBase]=useState(monitor?.base_url||'')
   const [token,setToken]=useState('')
+  const [repair,setRepair]=useState(monitor?.repair||'follow')
   const [minutes,setMinutes]=useState(monitor?.auto_minutes||0)
   const [source,setSource]=useState<{id:string;path:string}|null>(monitor?{id:monitor.folder_id,path:monitor.folder_path}:null)
   const [target,setTarget]=useState(monitor?.parent_id||'root')
@@ -80,7 +81,7 @@ function MonitorDialog({monitor,onClose}:{monitor:Monitor|null;onClose:()=>void}
   async function save() {
     if(!source||folderEditing||saving)return
     setSaving(true);setError('')
-    try { await api(monitor?`/teldrive/${monitor.id}`:'/teldrive',{name,base_url:base,token,folder_id:source.id,folder_path:source.path,parent_id:target,auto_minutes:minutes},monitor?'PATCH':'POST');client.invalidateQueries({queryKey:['teldrive']});toast.success(minutes?'监控已保存，定时同步已开启':'监控已保存，可随时手动同步');onClose() }
+    try { await api(monitor?`/teldrive/${monitor.id}`:'/teldrive',{name,base_url:base,token,folder_id:source.id,folder_path:source.path,parent_id:target,repair,auto_minutes:minutes},monitor?'PATCH':'POST');client.invalidateQueries({queryKey:['teldrive']});toast.success(minutes?'监控已保存，定时同步已开启':'监控已保存，可随时手动同步');onClose() }
     catch(e) {setError((e as Error).message)} finally {setSaving(false)}
   }
   const currentPath='/'+trail.map(t=>t.name).join('/')
@@ -100,7 +101,9 @@ function MonitorDialog({monitor,onClose}:{monitor:Monitor|null;onClose:()=>void}
       <div className="td-destination"><span>保存到资源库</span><button className="text-button" disabled={!!monitor||folderEditing} onClick={()=>setTargetOpen(!targetOpen)}><Folder size={16}/>{targetName}<ChevronRight size={15}/></button></div>
       {targetOpen&&<FolderPicker value={target} onBusyChange={setFolderEditing} onChange={(id,_label,path)=>{setTarget(id);setTargetName(path)}}/>}
       <label className="td-interval">同步方式<select aria-label="同步方式" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[...new Set([...intervals,minutes])].sort((a,b)=>a-b).map(v=><option key={v} value={v}>{intervalLabel(v)}</option>)}</select></label>
-      <p className="td-editor-note">同步新增文件及当前账号缺少的副本，不覆盖已有内容。关闭定时同步不会取消已排队的任务，可以在传输任务中暂停或取消。来源和目标保存后固定；更换目录请新建监控。</p>
+      <label className="td-interval">缺失副本<select aria-label="缺失补回策略" value={repair} onChange={e=>setRepair(e.target.value)}>
+ <option value="follow">同步时补回，定时同步开启后也随检查补回</option><option value="auto">每次同步和资源检查后自动补回</option><option value="off">仅手动恢复</option></select></label>
+ <p className="td-editor-note">补回会使用服务器下载和上传流量。修改策略不影响已排队任务。</p>
       {error&&<div className="inline-error" role="alert">{error}</div>}
     </div>
     <div className="modal-actions"><button className="button secondary" onClick={onClose}>取消</button><button className="button primary" disabled={saving||folderEditing||browsing||!source||!name.trim()||!base.trim()} onClick={save}>{saving?<LoaderCircle className="spin" size={16}/>:<Check size={16}/>}保存监控</button></div>

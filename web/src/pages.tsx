@@ -119,6 +119,7 @@ export function AccountsPage() {
           添加账号
         </button>
       </div>
+      <ScanStatus />
       {q.isLoading ? (
         <Loading />
       ) : q.error ? (
@@ -424,13 +425,12 @@ export function RecoveryPage() {
           <ShieldQuestion size={23} />
         </div>
         <div>
-          <span>全站最近检查</span>
-          <strong className="date-stat">
-            {summary.data?.last_scan ? dateTime(Number(summary.data.last_scan)) : '尚无记录'}
-          </strong>
+          <span>当前账号最近检查</span>
+          <strong className="date-stat">{summary.data?.scan?.last ? dateTime(summary.data.scan.last) : '尚无记录'}</strong>
           <Clock3 size={22} />
         </div>
       </div>
+      <ScanStatus />
       <section className="recovery-table">
         <div className="section-head">
           <h2>
@@ -519,5 +519,29 @@ export function RecoveryPage() {
       <RecoveryDialog ids={recover} onClose={() => setRecover(null)} />
       {detail && <TaskDetail jobID={detail} onClose={() => setDetail(null)} />}
     </div>
+  )
+}
+
+function ScanStatus() {
+  const [detail, setDetail] = useState<string | null>(null)
+  const { data } = useQuery({ queryKey: ['summary'], queryFn: () => api<Summary>('/summary'), refetchInterval: 5000 })
+  const scan = data?.scan
+  if (!scan || !data?.active_account) return null
+  const job = scan.job
+  return (
+    <>
+      <div className="op-row scan-line">
+        <strong>{scan.phase}</strong>
+        {scan.error && <span role="alert">{scan.error}</span>}
+        <span>下次检查 {scan.next ? dateTime(scan.next) : '未安排'}</span>
+        {job && (
+          <button onClick={() => setDetail(job.id)}>
+            {['queued', 'running', 'retry', 'waiting'].includes(job.state) ? `查看进度 ${job.progress}%` : '查看任务详情'}{' '}
+            ↗
+          </button>
+        )}
+      </div>
+      {detail && <TaskDetail jobID={detail} onClose={() => setDetail(null)} />}
+    </>
   )
 }
