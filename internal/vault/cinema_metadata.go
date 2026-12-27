@@ -14,20 +14,23 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 type filmInfo struct {
-	Source   string  `json:"source"`
-	ID       int     `json:"id"`
-	Name     string  `json:"name"`
-	Original string  `json:"original,omitempty"`
-	Date     string  `json:"date,omitempty"`
-	Poster   string  `json:"poster,omitempty"`
-	Summary  string  `json:"summary,omitempty"`
-	Score    float64 `json:"score,omitempty"`
+	Aliases  []string `json:"-"`
+	Source   string   `json:"source"`
+	ID       int      `json:"id"`
+	Name     string   `json:"name"`
+	Original string   `json:"original,omitempty"`
+	Date     string   `json:"date,omitempty"`
+	Poster   string   `json:"poster,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Score    float64  `json:"score,omitempty"`
 }
 type filmMatch struct {
+	Reason  string `json:"reason,omitempty"`
 	Info    *filmInfo
 	Checked int64
 	Manual  bool
@@ -47,6 +50,13 @@ func (v cinemaVideo) lookup() string {
 	return tokenHash(jsonText([]any{normalizedTitle(v.Title), v.Year, v.Series}))
 }
 func decodeFilm(raw string, m *filmMatch) bool {
+	var miss struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal([]byte(raw), &miss) == nil && miss.Reason != "" {
+		m.Reason = miss.Reason
+		return true
+	}
 	if err := json.Unmarshal([]byte(raw), &m.Info); err != nil {
 		return false
 	}
@@ -81,7 +91,8 @@ func readFilmCache(tx *sql.Tx) (map[string]filmMatch, error) {
 
 type catalogSearch struct {
 	mu     sync.Mutex
-	next   time.Time
+	next   map[string]time.Time
+	locks  [16]sync.Mutex
 	client *http.Client
 }
 
@@ -101,24 +112,38 @@ func (c *catalogSearch) request(ctx context.Context, endpoint, body string, out 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	if wait := time.Until(c.next); wait > 0 {
+	c.mu.Lock()
+	host := req.URL.Host
+	if c.next == nil {
+		c.next = make(map[string]time.Time)
+	}
+	if c.client == nil {
+		c.client = &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	client := c.client
+	wait := time.Until(c.next[host])
+	if wait > 2*time.Second {
+		c.mu.Unlock()
+		return fmt.Errorf("catalog HTTP 429")
+	}
+	c.next[host] = time.Now().Add(max(wait, 0) + 350*time.Millisecond)
+	c.mu.Unlock()
+	if wait > 0 {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(wait):
 		}
 	}
-	c.next = time.Now().Add(350 * time.Millisecond)
-	if c.client == nil {
-		c.client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	}
-	resp, e := c.client.Do(req)
+	resp, e := client.Do(req)
 	if e != nil {
 		return e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
-		c.next = time.Now().Add(15 * time.Second)
+		c.mu.Lock()
+		c.next[host] = time.Now().Add(15 * time.Second)
+		c.mu.Unlock()
 	}
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("catalog HTTP %d", resp.StatusCode)
@@ -153,8 +178,12 @@ func cleanFilm(f filmInfo) filmInfo {
 func (c *catalogSearch) bangumi(ctx context.Context, title string) ([]filmInfo, error) {
 	var result struct {
 		Data []struct {
-			ID            int
-			Name          string
+			ID      int
+			Name    string
+			Infobox []struct {
+				Key   string
+				Value any
+			}
 			NameCN        string `json:"name_cn"`
 			Date, Summary string
 			Images        struct{ Common, Large, Medium string }
@@ -177,7 +206,26 @@ func (c *catalogSearch) bangumi(ctx context.Context, title string) ([]filmInfo, 
 		if pic == "" {
 			pic = r.Images.Medium
 		}
-		out = append(out, cleanFilm(filmInfo{Source: "Bangumi", ID: r.ID, Name: r.NameCN, Original: r.Name, Date: r.Date, Summary: r.Summary, Poster: pic, Score: r.Rating.Score}))
+		var aliases []string
+		for _, field := range r.Infobox {
+			if field.Key != "别名" && field.Key != "別名" {
+				continue
+			}
+			switch values := field.Value.(type) {
+			case string:
+				aliases = append(aliases, values)
+			case []any:
+				for _, val := range values {
+					if row, ok := val.(map[string]any); ok {
+						val = row["v"]
+					}
+					if name, ok := val.(string); ok {
+						aliases = append(aliases, name)
+					}
+				}
+			}
+		}
+		out = append(out, cleanFilm(filmInfo{Aliases: aliases, Source: "Bangumi", ID: r.ID, Name: r.NameCN, Original: r.Name, Date: r.Date, Summary: r.Summary, Poster: pic, Score: r.Rating.Score}))
 	}
 	return out, nil
 }
@@ -214,7 +262,7 @@ func exactFilm(results []filmInfo, title, year string) *filmInfo {
 		if year != "" && !strings.HasPrefix(f.Date, year) {
 			continue
 		}
-		if normalizedTitle(f.Name) == wanted || normalizedTitle(f.Original) == wanted {
+		if f.hasName(wanted) {
 			if found != nil && found.ID != f.ID {
 				return nil // Ambiguous dates or remakes require a manual choice.
 			}
@@ -224,28 +272,44 @@ func exactFilm(results []filmInfo, title, year string) *filmInfo {
 	return found
 }
 
+type matchInput struct {
+	Query   string `json:"query"`
+	Retry   bool   `json:"retry"`
+	Refresh bool   `json:"refresh"`
+	Choose  int    `json:"choose"`
+	Source  string `json:"source"`
+}
+type matchResult struct {
+	Metadata *filmInfo  `json:"metadata"`
+	Offline  bool       `json:"offline"`
+	Reason   string     `json:"reason,omitempty"`
+	Results  []filmInfo `json:"results,omitempty"`
+}
+
 func (a *App) cinemaMatch(w http.ResponseWriter, r *http.Request) error {
-	var input struct {
-		Query   string `json:"query"`
-		Refresh bool   `json:"refresh"`
-		Choose  int    `json:"choose"`
-		Source  string `json:"source"`
-	}
+	var input matchInput
 	if err := decode(r, &input); err != nil {
 		return err
 	}
+	var result matchResult
+	if err := a.matchFilm(r.Context(), r.PathValue("id"), input, &result); err != nil {
+		return err
+	}
+	writeJSON(w, 200, result)
+	return nil
+}
+func (a *App) matchFilm(ctx context.Context, id string, input matchInput, result *matchResult) error {
 	input.Query = strings.TrimSpace(input.Query)
 	manual := input.Query != ""
 	if utf8.RuneCountInString(input.Query) > 120 || strings.ContainsAny(input.Query, "\r\n") || input.Choose != 0 && !manual {
 		return fail(400, "请输入有效片名")
 	}
 	c := &a.catalog
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := r.Context().Err(); err != nil {
+
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	v, f, e := a.cinemaItem(r.Context(), r.PathValue("id"))
+	v, f, e := a.cinemaItem(ctx, id)
 	if e != nil {
 		return e
 	}
@@ -253,6 +317,12 @@ func (a *App) cinemaMatch(w http.ResponseWriter, r *http.Request) error {
 		return fail(409, "该文件夹已关闭联网匹配")
 	}
 	key := v.lookup()
+	lock := &c.locks[key[0]%16]
+	lock.Lock()
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var cached filmMatch
 	var raw string
 	e = a.Store.DB.QueryRow(`SELECT payload,checked,manual FROM cinema_matches WHERE lookup=?`, key).Scan(&raw, &cached.Checked, &cached.Manual)
@@ -263,10 +333,18 @@ func (a *App) cinemaMatch(w http.ResponseWriter, r *http.Request) error {
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
+	reason := cached.Reason
 	send := func(info *filmInfo, offline bool) {
-		writeJSON(w, 200, map[string]any{"metadata": info, "offline": offline})
+		if info != nil && info.Poster == "" && reason == "" {
+			reason = "已匹配片名，资料源未提供海报"
+		}
+		result.Metadata = info
+		result.Offline = offline
+		result.Reason = reason
 	}
-	if !manual && !input.Refresh && cached.valid() {
+	known := cached.Info != nil || cached.Reason != ""
+	retryMiss := input.Retry && !cached.Manual && (cached.Info == nil || cached.Info.Poster == "")
+	if !manual && !input.Refresh && cached.valid() && known && !retryMiss {
 		send(cached.Info, false)
 		return nil
 	}
@@ -275,34 +353,26 @@ func (a *App) cinemaMatch(w http.ResponseWriter, r *http.Request) error {
 		query = input.Query
 	}
 	if utf8.RuneCountInString(query) > 120 || normalizedTitle(query) == "" {
+		reason = "无法从文件名提取有效片名"
 		send(nil, false)
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 11*time.Second)
+	searchCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
 	defer cancel()
-	results, firstErr := c.bangumi(ctx, query)
-	info := exactFilm(results, query, v.Year)
-	var secondErr error
-	if v.Series && (manual || info == nil || info.Poster == "") {
-		var more []filmInfo
-		more, secondErr = c.tvmaze(ctx, query)
-		results = append(results, more...)
-		if alt := exactFilm(more, query, v.Year); alt != nil && (info == nil || alt.Poster != "") {
-			info = alt
-		}
-	}
+	results, info, reason, failed := c.search(searchCtx, query, v.Year, v.Series, manual)
 	if manual {
-		if len(results) == 0 && (firstErr != nil || secondErr != nil) {
-			return fail(502, "暂时无法连接资料源")
+		if len(results) == 0 && failed {
+			return fail(502, reason)
 		}
 		if input.Choose == 0 {
-			writeJSON(w, 200, map[string]any{"results": results})
+			result.Results = results
 			return nil
 		}
 		info = nil
 		for _, opt := range results {
 			if opt.ID == input.Choose && opt.Source == input.Source {
 				info = &opt
+				reason = ""
 				break
 			}
 		}
@@ -310,21 +380,209 @@ func (a *App) cinemaMatch(w http.ResponseWriter, r *http.Request) error {
 			return fail(409, "结果已变化，请重新搜索")
 		}
 	}
-	if info == nil && (firstErr != nil || secondErr != nil) {
+	if !manual && failed && (info == nil || cached.Info != nil && cached.Info.Poster != "") {
 		send(cached.Info, true)
 		return nil
 	}
-	latest, folder, e := a.cinemaItem(r.Context(), v.ID)
+	latest, folder, e := a.cinemaItem(ctx, v.ID)
 	if e != nil {
 		return e
 	}
 	if !folder.Online || latest.lookup() != key || latest.Folder != v.Folder {
 		return fail(409, "目录或片名已变化，请刷新")
 	}
+	payload := jsonText(info)
+	if !manual && !input.Refresh && cached.Info != nil && (info == nil || info.Poster == "" && cached.Info.Poster != "") {
+		send(cached.Info, false)
+		return nil
+	}
+	if info == nil {
+		payload = jsonText(map[string]string{"reason": reason})
+	}
 	if _, e = a.Store.DB.Exec(`INSERT INTO cinema_matches(lookup,payload,checked,manual) VALUES(?,?,?,?)
- ON CONFLICT(lookup) DO UPDATE SET payload=excluded.payload,checked=excluded.checked,manual=excluded.manual`, key, jsonText(info), now(), manual); e != nil {
+ ON CONFLICT(lookup) DO UPDATE SET payload=excluded.payload,checked=excluded.checked,manual=excluded.manual`, key, payload, now(), manual); e != nil {
 		return e
 	}
 	send(info, false)
 	return nil
+}
+
+// Try the full title before splitting bilingual release names. Keep short
+// fragments (e.g. "X" in "X 战警") out of automatic searches.
+func searchNames(title string) []string {
+	names := []string{title}
+	at, script := 0, 0
+	add := func(s string) {
+		s = strings.Trim(s, " \t.-_/()（）|")
+		if utf8.RuneCountInString(normalizedTitle(s)) >= 2 && normalizedTitle(s) != normalizedTitle(title) {
+			names = append(names, s)
+		}
+	}
+	for i, r := range title {
+		next := 0
+		switch {
+		case unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana):
+			next = 1
+		case unicode.Is(unicode.Latin, r):
+			next = 2
+		default:
+			continue
+		}
+		if script != 0 && next != script {
+			if i == 0 || !strings.ContainsAny(title[at:i], " \t.-_/()（）|") {
+				return names[:1]
+			}
+			add(title[at:i])
+			at = i
+		}
+		script = next
+	}
+	if at != 0 {
+		add(title[at:])
+	}
+	if len(names) > 3 {
+		return names[:1]
+	}
+	return names
+}
+func (f filmInfo) hasName(normal string) bool {
+	if normalizedTitle(f.Name) == normal || normalizedTitle(f.Original) == normal {
+		return true
+	}
+	for _, name := range f.Aliases {
+		if normalizedTitle(name) == normal {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *catalogSearch) search(ctx context.Context, title, year string, series, manual bool) ([]filmInfo, *filmInfo, string, bool) {
+	names := searchNames(title)
+	results := []filmInfo{}
+	var best *filmInfo
+	var problems []string
+	seen := map[string]bool{}
+	failed := map[string]bool{}
+	report := func(source string, err error) {
+		if failed[source] {
+			return
+		}
+		failed[source] = true
+		msg := "连接失败"
+		if strings.Contains(err.Error(), "429") {
+			msg = "请求过于频繁"
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			msg = "请求超时"
+		} else if strings.HasPrefix(err.Error(), "catalog HTTP ") {
+			msg = strings.TrimPrefix(err.Error(), "catalog ")
+		}
+		problems = append(problems, source+" "+msg)
+	}
+	merge := func(list []filmInfo) {
+		for _, f := range list {
+			key := fmt.Sprintf("%s/%d", f.Source, f.ID)
+			if !seen[key] {
+				results = append(results, f)
+				seen[key] = true
+			}
+		}
+	}
+	// Only accept a unique exact title or a provider-confirmed alias. Never
+	// promote an approximate search hit simply because it ranked first.
+	choose := func(list []filmInfo, name string) {
+		if f := exactFilm(list, name, year); f != nil && (best == nil || best.Poster == "" && f.Poster != "") {
+			best = f
+		}
+	}
+	for _, q := range names {
+		list, err := c.bangumi(ctx, q)
+		if err != nil {
+			report("Bangumi", err)
+			break
+		}
+		merge(list)
+		choose(list, q)
+		if !manual && best != nil && best.Poster != "" {
+			return results, best, "", false
+		}
+	}
+	if series {
+		budget := 3
+		for _, q := range names {
+			list, err := c.tvmaze(ctx, q)
+			if err != nil {
+				report("TVmaze", err)
+				break
+			}
+			if !manual && exactFilm(list, q, year) == nil {
+				for i, f := range list {
+					if budget == 0 {
+						break
+					}
+					if year != "" && !strings.HasPrefix(f.Date, year) {
+						continue
+					}
+					budget--
+					var aka []struct{ Name string }
+					if err := c.request(ctx, fmt.Sprintf("https://api.tvmaze.com/shows/%d/akas", f.ID), "", &aka); err != nil {
+						report("TVmaze 别名", err)
+						break
+					}
+					for _, a := range aka {
+						list[i].Aliases = append(list[i].Aliases, a.Name)
+					}
+				}
+			}
+			merge(list)
+			choose(list, q)
+			if best != nil && best.Poster != "" && !manual {
+				break
+			}
+		}
+	}
+	// A verified romanized AKA can bridge to a localized Bangumi entry.
+	// Require the exact original title *and* the same premiere year. Keep
+	// the TVmaze result if the second service is unavailable or ambiguous.
+	if !manual && best != nil && best.Source == "TVmaze" && len(best.Date) >= 4 && !failed["Bangumi"] {
+		for _, alias := range best.Aliases {
+			if !strings.ContainsFunc(alias, func(r rune) bool { return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) }) || utf8.RuneCountInString(alias) > 120 || normalizedTitle(alias) == normalizedTitle(title) {
+				continue
+			}
+			extra, cancel := context.WithTimeout(ctx, 2*time.Second)
+			localized, err := c.bangumi(extra, alias)
+			cancel()
+			if err == nil {
+				if match := exactFilm(localized, alias, best.Date[:4]); match != nil && match.Poster != "" {
+					best = match
+					merge(localized)
+				}
+			}
+			break
+		}
+	}
+	if best != nil && best.Poster != "" {
+		return results, best, "", false
+	}
+	if len(problems) > 0 {
+		return results, best, strings.Join(problems, "，"), true
+	}
+	reason := "资料源没有找到这部影片"
+	if best != nil {
+		reason = "已匹配片名，资料源未提供海报"
+	} else if len(results) > 0 {
+		reason = "找到相近结果，但片名或别名不完全一致"
+		for _, q := range names {
+			for _, f := range results {
+				if f.hasName(normalizedTitle(q)) {
+					if year != "" && !strings.HasPrefix(f.Date, year) {
+						reason = "候选条目的年份与 " + year + " 不符"
+					} else {
+						reason = "存在多个同名条目，请手动选择"
+					}
+				}
+			}
+		}
+	}
+	return results, best, reason, false
 }

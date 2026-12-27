@@ -1261,3 +1261,290 @@ button.cinema-option:hover {
     bottom: 10%;
   }
 }
+
+/* Keep the poster for the title, use episode stills for playback controls. */
+.cinema-feature {
+  background: #131e35;
+  --ink: #fff;
+  --text: #ecf2ff;
+  --muted: #bdcbe0;
+  --line: #ffffff2b;
+  color: var(--text);
+}
+.cinema-backdrop .cinema-cover {
+  inset: 0;
+  filter: none;
+  opacity: 0.94;
+}
+.cinema-backdrop .cinema-cover img {
+  object-position: center 30%;
+}
+.cinema-backdrop::after {
+  background:
+    linear-gradient(90deg, #10182efa, #10182ee8 40%, #10182e99 76%, #10182e44),
+    linear-gradient(0deg, #10182ef0, transparent 80%);
+}
+.cinema-feature
+  :is(
+    .feature-title h2,
+    .feature-status strong,
+    .feature-synopsis p,
+    .feature-title p,
+    .feature-links a,
+    .feature-status,
+    .cinema-meta,
+    .cinema-link
+  ) {
+  color: inherit;
+}
+.cinema-feature .feature-title h2 {
+  color: white;
+  letter-spacing: -0.02em;
+}
+.cinema-feature .feature-links,
+.cinema-feature .feature-title p {
+  color: #c9d8ef;
+}
+.cinema-feature .feature-synopsis {
+  max-width: 65ch;
+}
+.cinema-feature .icon-button {
+  background: #ffffff20;
+  color: #fff;
+}
+.cinema-feature .icon-button.active {
+  color: #a6d6ff;
+  background: #2757aa;
+}
+.cinema-feature .button.secondary {
+  color: #17284b;
+}
+.match-reason {
+  color: #ffe3ae;
+  font-size: 13px;
+}
+.season-posters {
+  gap: 16px;
+  padding: 5px 4px 16px;
+}
+.season-posters button,
+.season-posters button[aria-pressed='true'] {
+  background: none;
+  color: var(--ink);
+  padding: 0;
+  text-align: left;
+}
+.season-art {
+  position: relative;
+  display: block;
+  width: clamp(105px, 12cqw, 168px);
+  aspect-ratio: 2/3;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: transform 0.2s;
+}
+.season-art b {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  background: var(--blue);
+  border-radius: 24px;
+  color: white;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 6px;
+  display: grid;
+  place-items: center;
+}
+.season-posters button[aria-pressed='true'] .season-art {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.season-posters button:hover .season-art {
+  transform: translateY(-3px);
+}
+.cinema-seasons h3 {
+  margin: 12px 0;
+}
+.season-episodes {
+  grid-template-columns: 1fr;
+  max-height: none;
+  overflow: visible;
+  gap: 0;
+}
+.season-episodes .cinema-episode {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  gap: 18px;
+  padding: 12px 10px;
+}
+.cinema-episode .episode-play {
+  position: relative;
+  flex: 0 0 clamp(104px, 17cqw, 225px);
+  width: auto;
+  height: auto;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 9px;
+}
+.episode-play > span:nth-child(2) {
+  display: grid;
+  place-items: center;
+  background: #11182888;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  color: white;
+  z-index: 1;
+  transition: background 0.2s;
+}
+.episode-play:hover > span:nth-child(2) {
+  background: var(--blue);
+}
+.cinema-episode .episode-info strong {
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+.only-quality {
+  font-size: 13px;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+@container (max-width:600px) {
+  .cinema-backdrop::after {
+    background: #111c33d9;
+  }
+  .season-episodes .cinema-episode {
+    gap: 8px;
+    padding: 10px 0;
+  }
+  .cinema-episode .episode-play {
+    flex-basis: 26%;
+    grid-row: 1/3;
+    align-self: center;
+    width: clamp(76px, 24cqw, 110px);
+  }
+  .cinema-episode .episode-info strong {
+    font-size: 14px;
+  }
+}
+
+.cinema-shortcuts {
+  position: absolute;
+  right: 10px;
+  bottom: 11px;
+  display: flex;
+  gap: 6px;
+  z-index: 4;
+}
+.cinema-card:not(.wide) .cinema-shortcuts {
+  right: auto;
+  left: 10px;
+}
+.cinema-shortcuts button {
+  color: white;
+  background: #101b39ae;
+  border: 1px solid #ffffff57;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(9px);
+}
+.cinema-shortcuts button:is(:hover, [aria-pressed='true']) {
+  background: #395bd1;
+}
+.cinema-shortcuts button:first-child[aria-pressed='true'] {
+  background: #cc4069;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cinema-shortcuts {
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+      transform 0.2s,
+      opacity 0.2s;
+    pointer-events: none;
+  }
+  .cinema-frame:is(:focus-within, :hover) .cinema-shortcuts {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .cinema-shortcuts {
+    display: none;
+  }
+}
+.cinema .cinema-tabs button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  border-radius: 0;
+  position: relative;
+  max-width: 220px;
+  overflow: hidden;
+}
+.cinema .cinema-tabs button[aria-pressed='true'] {
+  background: none;
+  color: var(--blue);
+}
+.cinema-tabs button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 3px;
+  background: currentColor;
+  border-radius: 4px;
+}
+.cinema-feature .feature-score {
+  color: #ffda8f;
+}
+.cinema-feature .cinema-source {
+  color: #c9d8ef;
+}
+.match-reason {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.vault-connection {
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--wash);
+  display: grid;
+  gap: 9px;
+}
+.vault-connection div {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.vault-connection code {
+  overflow-wrap: anywhere;
+}
+.vault-connection small {
+  color: var(--muted);
+}
+.cinema-episode .episode-play .cinema-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 4px;
+  z-index: 2;
+}
+@container (max-width:840px) {
+  .cinema-card:not(.wide) .cinema-shortcuts {
+    display: none;
+  }
+}

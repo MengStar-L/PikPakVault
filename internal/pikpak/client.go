@@ -401,8 +401,57 @@ func (c *Client) List(ctx context.Context, parent, page string) (Page, error) {
 	return r, e
 }
 func (c *Client) Get(ctx context.Context, id string) (File, error) {
+	return c.getFile(ctx, id, "FETCH")
+}
+
+// Playback requests the playable renditions separately from regular file
+// lookups. Some files only expose the download link in the FETCH response.
+func (c *Client) Playback(ctx context.Context, id string) (File, error) {
+	f, err := c.getFile(ctx, id, "CACHE")
+	if ctx.Err() != nil || f.Trashed {
+		return f, err
+	}
+	if err != nil {
+		// A second call can hide the original account error and request
+		// verification a second time. Only retry unsupported usage modes.
+		var api *APIError
+		if !errors.As(err, &api) || (api.Code != "invalid_argument" && api.Code != "invalid_parameter" && api.Code != "unsupported_usage" && api.Code != "invalid_response") {
+			return File{}, err
+		}
+		return c.Get(ctx, id)
+	}
+	if len(f.Medias) > 0 {
+		if f.WebContentLink != "" || f.Links["application/octet-stream"].URL != "" {
+			return f, nil
+		}
+		for _, m := range f.Medias {
+			if m.Original && m.Link.URL != "" {
+				return f, nil
+			}
+		}
+	}
+	original, e := c.Get(ctx, id)
+	if e != nil {
+		return File{}, e
+	}
+	if !original.Trashed && original.ID == id && f.ID == id && original.Size == f.Size && (original.Hash == f.Hash || f.Hash == "" || original.Hash == "") {
+		original.Medias = append(f.Medias, original.Medias...)
+		if original.WebContentLink == "" {
+			original.WebContentLink = f.WebContentLink
+		}
+		if original.Thumbnail == "" {
+			original.Thumbnail = f.Thumbnail
+		}
+	}
+	return original, nil
+}
+func (c *Client) getFile(ctx context.Context, id, usage string) (File, error) {
 	var r File
-	e := c.drive(ctx, "GET", "/drive/v1/files/"+url.PathEscape(id), url.Values{"usage": {"FETCH"}, "thumbnail_size": {"SIZE_LARGE"}}, nil, &r)
+	params := url.Values{"usage": {usage}, "thumbnail_size": {"SIZE_LARGE"}}
+	if usage == "CACHE" {
+		params.Set("_magic", "2021")
+	}
+	e := c.drive(ctx, "GET", "/drive/v1/files/"+url.PathEscape(id), params, nil, &r)
 	var up *APIError
 	if errors.As(e, &up) && up.Code == "file_in_recycle_bin" {
 		// Some responses carry only a tombstone, without name/kind metadata.

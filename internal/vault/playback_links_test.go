@@ -185,3 +185,28 @@ func TestPlaybackExpiry(t *testing.T) {
 		t.Fatalf("variant: %v", got)
 	}
 }
+
+func TestPlaybackVariantSelection(t *testing.T) {
+	_, drive, h := playbackFixture(t)
+	f := drive.files["r"]
+	if err := json.Unmarshal([]byte(`[{"media_id":"","video":{"width":"1920","height":"1080"},"link":{"url":"https://media.example.test/full"}},{"media_id":"","video":{"width":1280,"height":720},"link":{"url":"https://media.example.test/hd"}}]`), &f.Medias); err != nil {
+		t.Fatal(err)
+	}
+	drive.files["r"] = f
+	res := request(t, h, "GET", "/api/v1/files/movie/media", nil, "")
+	var body struct {
+		Options []struct{ ID, Label, URL string }
+	}
+	if json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body.Options) != 3 || body.Options[1].Label != "1080P" || body.Options[2].Label != "720P" {
+		t.Fatal(res.Body.String())
+	}
+	for _, o := range body.Options[1:] {
+		if o.ID == "" {
+			t.Fatal("missing selector")
+		}
+		direct := request(t, h, "GET", "/api/v1/files/movie/content?media="+o.ID+"&proxy=0", nil, "")
+		if direct.Code != 302 || direct.Header().Get("Location") != o.URL || o.URL == f.WebContentLink {
+			t.Fatal("wrong rendition", direct.Code)
+		}
+	}
+}

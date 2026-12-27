@@ -1,6 +1,6 @@
 # HTTP API 与状态模型
 
-所有业务 API 位于 `/api/v1`。单管理员会话由 `vault_session` HttpOnly cookie 承载；登录/初始化返回 `csrf`，所有已登录写请求必须附带 `X-CSRF-Token`。跨 Origin 写入被拒绝；前端与后端应由同一 Origin 提供。
+网页业务 API 位于 `/api/v1`。单管理员会话由 `vault_session` HttpOnly cookie 承载；登录/初始化返回 `csrf`，所有已登录写请求必须附带 `X-CSRF-Token`。跨 Origin 写入被拒绝；前端与后端应由同一 Origin 提供。
 
 JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endpoint`、`upstream_status`、`verification_url`。不会把登录凭据返回给前端。耗时任务返回 HTTP 202 和任务记录；`GET /events` 提供 `event: change` 的 SSE 通知，前端收到后拉取当前状态，重连也重新拉取。
 
@@ -29,7 +29,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | GET `/cinema` | 返回 `account_id,folders,items,metadata`。`items[].lookup` 关联共享资料，`matched=false` 表示需要查询或刷新。仅遍历本地已管理节点。 |
 | PUT `/cinema/folders/{id}` | `{kind,online}`，类型为 `auto`、`movies` 或 `series`。按本地文件夹 ID 新增或更新，拒绝嵌套添加。 |
 | DELETE `/cinema/folders/{id}` | 移除影视目录配置，保留原文件和播放记录。 |
-| POST `/cinema/match/{id}` | 视频节点 ID。`{}` 自动匹配，`{query}` 搜索候选，`{query,source,choose}` 选择候选 ID，`{refresh:true}` 恢复自动匹配。目录关闭联网时返回 409。 |
+| POST `/cinema/match/{id}` | 视频节点 ID。`{}` 自动匹配，`{query}` 搜索候选，`{query,source,choose}` 选择候选 ID，`{refresh:true}` 恢复自动匹配。`{retry:true}` 仅跳过未命中或无海报缓存并保留手选。失败原因见 `reason` 和列表的 `match_reason`。目录关闭联网时返回 409。 |
 | PATCH `/cinema/history/{id}` | `{action}` 取 `watched` 或 `reset`。仅操作影视库中的单个视频。 |
 | POST `/imports/preview` | `{link,pass_code?}`，返回分享递归清单 |
 | POST `/imports` | `{items:[{link,pass_code?,parent_id?,selected?:[顶层分享文件ID],preview?:[Entry]}]}`，每次最多 100 个来源；preview 仅用于显示已选分享项目，不作为恢复或核验依据 |
@@ -128,3 +128,23 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | GET `/rss/{id}/entries` | `page=0&limit=50`，返回 `{entries,total,page,limit}`；状态为 pending/saved/failed/skipped，含原任务 ID |
 
 所有接口需要管理员会话，写请求需要 CSRF。RSS URL 含查询令牌时加密存储，但可在管理员配置界面读取；日志不保存完整地址。`rss_subscriptions` 保存规则，`rss_entries` 保存订阅内的条目与资源去重身份。条目登记、来源和 import 任务在同一 SQLite 事务中提交；订阅列表根据原任务状态显示保存结果。RSS 和 Atom 的公开附件走 PikPak URL 离线接口，`sources.kind=url` 可通过来源更新接口替换失效链接。
+
+## Findroid 兼容接口
+
+独立前缀 `/jellyfin`，面向 Findroid 使用的 Jellyfin 12 API 子集。服务标识为 `PikPak Vault`，`Version` 为协议兼容版本，`VaultVersion` 为程序版本。路径后缀和查询参数名支持大小写变化，ID 接受有连字符或没有连字符的 UUID。接口只读已配置的影视目录和视频，允许写入个人观看状态及收藏。
+
+| 路径（相对 `/jellyfin`） | 行为 |
+| --- | --- |
+| GET `/System/Info/Public`、`/Users/Public`、`/Branding/Configuration`、`/QuickConnect/Enabled` | 服务器发现、登录选项。Quick Connect 关闭 |
+| POST `/Users/AuthenticateByName` | 使用 `{"Username":"vault","Pw":"网页访问密码"}` 获取 `AccessToken`，与网页登录共享限流 |
+| GET `/Users/Me`、`/UserViews`、`/Items`、`/Items/{id}` | 当前用户、媒体库、分类分页、影片详情。支持 parentId、recursive、searchTerm、includeItemTypes、filters、sortBy、sortOrder、startIndex 和 limit |
+| GET `/Items/Latest`、`/Items/Suggestions`、`/UserItems/Resume`、`/Shows/NextUp` | 最近添加、推荐、继续观看、接下来播放 |
+| GET `/Shows/{id}/Seasons`、`/Shows/{id}/Episodes` | 选季、分集，可传 seasonId 和 startItemId |
+| GET `/Items/{id}/Images/Primary`、`/Items/{id}/Images/Backdrop/0` | 联网匹配优先，回退到已有缩略图或 PikPak 缩略图 |
+| POST `/Items/{id}/PlaybackInfo`、GET 或 HEAD `/Videos/{id}/stream` | 获取媒体源，通过 Vault 中转原文件，支持 Range |
+| POST `/Sessions/Playing`、`/Sessions/Playing/Progress`、`/Sessions/Playing/Stopped` | PositionTicks 和 Item.RunTimeTicks 以每秒一千万刻度换算 |
+| POST 或 DELETE `/UserFavoriteItems/{id}`、`/UserPlayedItems/{id}` | 收藏、看完或重置，剧集和季的操作作用于其下各集 |
+| GET 或 POST `/UserItems/{id}/UserData` | 读取或同步单个视频的观看位置、已看状态和收藏 |
+| POST `/Sessions/Logout` | 撤销当前客户端会话 |
+
+客户端传 `Authorization: MediaBrowser ... Token="..."` 或 `X-Emby-Token`。会话有效期 30 天，绑定当前账号，与管理网页的登录状态分开。图片的 `tag` 和视频的 `mediaSourceId` 是限定用途、条目和会话的临时凭据，最长 12 小时。请避免在反向代理中记录带参数的完整媒体 URL。禁止将访问密码或会话令牌拼接到 URL。

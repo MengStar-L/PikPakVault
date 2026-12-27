@@ -31,7 +31,7 @@ import { Detail, Shelf, LibraryTile, FilmCard } from './CinemaBrowse'
 import './cinema.css'
 
 const kinds = { auto: '自动识别', movies: '电影', series: '剧集 / 番剧' }
-type Match = { metadata?: FilmInfo; offline?: boolean }
+type Match = { metadata?: FilmInfo; offline?: boolean; reason?: string }
 const endpoint = (v: Video) => '/cinema/match/' + encodeURIComponent(v.id)
 
 function FolderEditor({ initial, close, done }: { initial: Collection; close: () => void; done: () => void }) {
@@ -106,7 +106,7 @@ function MatchEditor({ video, close, done }: { video: Video; close: () => void; 
         endpoint(video),
         refresh ? { refresh: true } : { query: text.trim(), source: pick?.source, choose: pick?.id },
       )
-      if (r.offline) throw Error('暂时无法连接资料源，已保留原有信息')
+      if (r.offline) throw Error(r.reason || '暂时无法连接资料源，已保留原有信息')
       if (pick || refresh) {
         done()
         toast.success(r.metadata ? '影片信息已更新' : '没有精确匹配，使用文件封面')
@@ -182,6 +182,7 @@ export default function CinemaPage({ account }: { account: string }) {
   const navigate = useNavigate()
   const folder = params.get('library') || ''
   const search = params.get('q') || ''
+  const seasonOpen = params.get('season') === '1'
   const detail = params.get('item') || ''
   const order = params.get('sort') || 'new'
   const watch = params.get('status') || ''
@@ -198,7 +199,13 @@ export default function CinemaPage({ account }: { account: string }) {
   const [recover, setRecover] = useState<string[] | null>(null)
   const [task, setTask] = useState<string | null>(null)
   const [limit, setLimit] = useState(48)
-  const [offline, setOffline] = useState(false)
+  const [failures, setFailures] = useState<Record<string, string>>({})
+  const [retryKeys, setRetryKeys] = useState<Set<string>>(new Set())
+  const [artVersion, setArtVersion] = useState(0)
+  useEffect(() => {
+    setFailures({})
+    setRetryKeys(new Set())
+  }, [account])
   const client = useQueryClient()
   const q = useQuery({ queryKey: ['cinema', account], queryFn: () => api<Library>('/cinema'), staleTime: 0 })
   const data = q.data
@@ -214,10 +221,16 @@ export default function CinemaPage({ account }: { account: string }) {
   const shows = useMemo(() => {
     const videos = (data?.items || []).map((v) => {
       if (!v.lookup) return v
-      return { ...v, matched: v.matched || offline, metadata: data?.metadata[v.lookup] }
+      return {
+        ...v,
+        matched: !!failures[v.lookup] || (v.matched && !retryKeys.has(v.lookup)),
+        match_reason: failures[v.lookup] || v.match_reason,
+        artVersion,
+        metadata: data?.metadata[v.lookup],
+      }
     })
     return groupShows(videos).sort((a, b) => b.created - a.created)
-  }, [data, offline])
+  }, [data, failures, retryKeys, artVersion])
   const libraries = useMemo(() => {
     const byID = new Map<string, Show[]>()
     for (const show of shows) {
@@ -255,6 +268,7 @@ export default function CinemaPage({ account }: { account: string }) {
           ...libraries.flatMap((l) => l.shows.slice(3, homeLimit)),
         ].map((s) => s.current)
       : visible.map((s) => s.current)
+  const failedCount = new Set(queue.filter((v) => v.lookup && failures[v.lookup]).map((v) => v.lookup)).size
   const pending = queue.find((v) => v.lookup && !v.matched)
   function browse(section: Section, library = '', replace = false) {
     const p = new URLSearchParams()
@@ -268,7 +282,7 @@ export default function CinemaPage({ account }: { account: string }) {
     else p.delete(key)
     setParams(p, { replace: true })
   }
-  function open(v: Video) {
+  function open(v: Video, showSeason = seasonOpen) {
     const p = new URLSearchParams(params)
     if (!detail) {
       scroll.current = {
@@ -277,10 +291,19 @@ export default function CinemaPage({ account }: { account: string }) {
       }
     }
     p.set('item', v.id)
-    setParams(p, { replace: !!detail, state: { fromShelf: !detail || location.state?.fromShelf } })
+    if (showSeason) p.set('season', '1')
+    else p.delete('season')
+    setParams(p, {
+      replace: !!detail && seasonOpen === showSeason,
+      state: {
+        fromShelf: !detail || location.state?.fromShelf,
+        fromShow: showSeason && ((!!detail && !seasonOpen) || location.state?.fromShow),
+      },
+    })
   }
   function back() {
-    if (location.state?.fromShelf) navigate(-1)
+    if (seasonOpen && !location.state?.fromShow) filter('season', '')
+    else if (location.state?.fromShelf || location.state?.fromShow) navigate(-1)
     else filter('item', '')
   }
   useLayoutEffect(() => {
@@ -296,7 +319,8 @@ export default function CinemaPage({ account }: { account: string }) {
         el.scrollLeft = scroll.current.x[i] || 0
       })
     }
-  }, [!!detail, folder, mode, search, order, watch])
+  }, [!!detail, seasonOpen, folder, mode, search, order, watch])
+  const retry = !!pending?.lookup && retryKeys.has(pending.lookup)
   const pendingID = pending?.id,
     key = pending?.lookup
 
@@ -307,12 +331,17 @@ export default function CinemaPage({ account }: { account: string }) {
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const result = await api<Match>('/cinema/match/' + encodeURIComponent(pendingID), {}, 'POST', {
+        const result = await api<Match>('/cinema/match/' + encodeURIComponent(pendingID), { retry }, 'POST', {
           signal: controller.signal,
         })
         if (controller.signal.aborted) return
+        setRetryKeys((prev) => {
+          const next = new Set(prev)
+          next.delete(key)
+          return next
+        })
         if (result.offline) {
-          setOffline(true)
+          setFailures((prev) => ({ ...prev, [key]: result.reason || '资料源暂时不可用' }))
           return
         }
         client.setQueryData<Library>(['cinema', account], (prev) => {
@@ -320,30 +349,40 @@ export default function CinemaPage({ account }: { account: string }) {
           const metadata = { ...prev.metadata }
           if (result.metadata) metadata[key] = result.metadata
           else delete metadata[key]
-          return { ...prev, metadata, items: prev.items.map((v) => (v.lookup === key ? { ...v, matched: true } : v)) }
+          return {
+            ...prev,
+            metadata,
+            items: prev.items.map((v) => (v.lookup === key ? { ...v, matched: true, match_reason: result.reason } : v)),
+          }
         })
       } catch {
-        if (!controller.signal.aborted) setOffline(true)
+        if (!controller.signal.aborted) setFailures((prev) => ({ ...prev, [key]: '资料请求失败，请重试' }))
       }
     }, 100)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [pendingID, key, player, editor, match, account, client])
+  }, [pendingID, key, retry, player, editor, match, account, client])
   useEffect(() => {
-    if (!offline) return
-    const retry = () => setOffline(false)
-    const timer = window.setTimeout(retry, 60000)
-    window.addEventListener('online', retry)
+    if (!Object.keys(failures).length) return
+    const reset = () => setFailures({})
+    const timer = window.setTimeout(reset, 60000)
+    window.addEventListener('online', reset)
     return () => {
       window.clearTimeout(timer)
-      window.removeEventListener('online', retry)
+      window.removeEventListener('online', reset)
     }
-  }, [offline])
-  async function reload() {
-    await q.refetch()
-    setOffline(false)
+  }, [Object.keys(failures).length > 0])
+  async function reload(force = false) {
+    const { data: latest } = await q.refetch()
+    setFailures({})
+    setArtVersion((x) => x + 1)
+    setRetryKeys(
+      new Set(
+        force ? latest?.items.flatMap((v) => (v.lookup && !latest.metadata[v.lookup]?.poster ? [v.lookup] : [])) : [],
+      ),
+    )
   }
   function play(v: Video, start = false) {
     if (v.transfer) setTask(v.transfer.job_id)
@@ -370,11 +409,24 @@ export default function CinemaPage({ account }: { account: string }) {
   const controls = (
     <div className="cinema-controls">
       <nav aria-label="影视库导航" className="cinema-tabs">
-        {nav.map((t) => (
-          <button key={t} aria-pressed={mode === t && !folder} onClick={() => browse(t)}>
-            {sections[t]}
-          </button>
-        ))}
+        {collection ? (
+          <>
+            <button onClick={() => browse('home')} aria-label="返回影视库首页">
+              <ArrowLeft size={17} />
+            </button>
+            {(['all', 'movies', 'series', 'continue', 'next', 'favorites', 'recent'] as const).map((t) => (
+              <button key={t} aria-pressed={mode === t} onClick={() => browse(t, collection.id, true)}>
+                {t === 'all' ? libraryName(collection) : sections[t]}
+              </button>
+            ))}
+          </>
+        ) : (
+          nav.map((t) => (
+            <button key={t} aria-pressed={mode === t} onClick={() => browse(t)}>
+              {sections[t]}
+            </button>
+          ))
+        )}
       </nav>
       <div className="cinema-tools">
         <div className="cinema-search">
@@ -395,7 +447,7 @@ export default function CinemaPage({ account }: { account: string }) {
             </button>
           )}
         </div>
-        <IconButton label="刷新影视库" onClick={() => void reload()}>
+        <IconButton label="刷新影视库" onClick={() => void reload(true)}>
           <RefreshCw size={17} className={q.isFetching ? 'spin' : ''} />
         </IconButton>
         <IconButton label="管理媒体库" onClick={() => setManage(true)}>
@@ -452,7 +504,10 @@ export default function CinemaPage({ account }: { account: string }) {
             account={account}
             back={back}
             play={play}
+            seasonOpen={seasonOpen}
             select={open}
+            enterSeason={(v) => open(v, true)}
+            retry={() => void reload(true)}
             match={setMatch}
             collection={folders.find((f) => f.id === chosen.folder)}
             openLibrary={() => browse('all', chosen.folder, true)}
@@ -467,10 +522,10 @@ export default function CinemaPage({ account }: { account: string }) {
       ) : (
         <>
           {controls}
-          {offline && (
-            <button className="cinema-link" onClick={() => void reload()}>
+          {failedCount > 0 && (
+            <button className="cinema-link" onClick={() => void reload(true)}>
               <WifiOff size={15} />
-              部分资料暂时不可用 · 重试
+              {failedCount} 部资料暂时不可用 · 重试
             </button>
           )}
           {home ? (
@@ -532,21 +587,20 @@ export default function CinemaPage({ account }: { account: string }) {
           ) : (
             <section className="cinema-results">
               <div className="cinema-section-head result-header">
-                <IconButton label="返回影视库首页" onClick={() => browse('home')}>
-                  <ArrowLeft size={18} />
-                </IconButton>
+                {!collection && (
+                  <IconButton label="返回影视库首页" onClick={() => browse('home')}>
+                    <ArrowLeft size={18} />
+                  </IconButton>
+                )}
                 <h2 title={collection?.path}>
-                  {collection ? libraryName(collection) : search && mode === 'all' ? '搜索结果' : sections[mode]}
+                  {collection
+                    ? [libraryName(collection), mode === 'all' ? '' : sections[mode]].filter(Boolean).join(' · ')
+                    : search && mode === 'all'
+                      ? '搜索结果'
+                      : sections[mode]}
                 </h2>
                 <span className="cinema-count">{list.length}</span>
                 <div className="cinema-filters">
-                  {collection && (
-                    <select aria-label="媒体类型" value={mode} onChange={(e) => filter('section', e.target.value)}>
-                      <option value="all">全部类型</option>
-                      <option value="movies">电影</option>
-                      <option value="series">剧集</option>
-                    </select>
-                  )}
                   {!orderedByTime && mode !== 'watched' && (
                     <select aria-label="观看状态" value={watch} onChange={(e) => filter('status', e.target.value)}>
                       <option value="">全部状态</option>
@@ -620,6 +674,26 @@ export default function CinemaPage({ account }: { account: string }) {
                 </IconButton>
               </div>
             ))}
+            <div className="vault-connection">
+              <strong>Findroid · 手机与电视</strong>
+              <div>
+                <code>{window.location.origin}</code>
+                <button
+                  className="cinema-link"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(window.location.origin)
+                      toast.success('已复制服务器地址')
+                    } catch {
+                      toast.error('请手动复制服务器地址')
+                    }
+                  }}
+                >
+                  复制地址
+                </button>
+              </div>
+              <small>用户名 vault · 使用网页访问密码</small>
+            </div>
           </div>
         </Modal>
       )}

@@ -136,19 +136,23 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	var loginMu sync.Mutex
 	var attempts int
 	var reset time.Time
-	mux.HandleFunc("POST /api/v1/auth/login", a.endpoint(func(w http.ResponseWriter, r *http.Request) error {
-		loginMu.Lock()
-		defer loginMu.Unlock()
-		if time.Now().After(reset) {
-			attempts = 0
-			reset = time.Now().Add(time.Minute)
+	limitLogin := func(fn func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			loginMu.Lock()
+			defer loginMu.Unlock()
+			if time.Now().After(reset) {
+				attempts = 0
+				reset = time.Now().Add(time.Minute)
+			}
+			if attempts >= 10 {
+				return fail(429, "Too many sign-in attempts; try again in a minute")
+			}
+			attempts++
+			return fn(w, r)
 		}
-		if attempts >= 10 {
-			return fail(429, "Too many sign-in attempts; try again in a minute")
-		}
-		attempts++
-		return a.login(w, r)
-	}))
+	}
+	mux.HandleFunc("POST /api/v1/auth/login", a.endpoint(limitLogin(a.login)))
+	mux.Handle("/jellyfin/", http.StripPrefix("/jellyfin", a.endpoint(a.jellyfinHandler(limitLogin(a.jellyfinLogin)))))
 	mux.HandleFunc("POST /api/v1/auth/setup", a.endpoint(func(w http.ResponseWriter, r *http.Request) error {
 		loginMu.Lock()
 		defer loginMu.Unlock()
@@ -551,6 +555,9 @@ func (a *App) accountActivate(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	if old != id {
+		if _, e = tx.Exec(`DELETE FROM sessions WHERE id LIKE 'jf:%'`); e != nil {
+			return e
+		}
 		if _, e = tx.Exec(`UPDATE jobs SET state='paused',message='账号已切换' WHERE account_id=? AND state IN ('queued','waiting','retry') AND kind<>'verify'`, old); e != nil {
 			return e
 		}
@@ -1660,7 +1667,7 @@ func mediaURL(f pikpak.File, id string) string {
 	if f.WebContentLink != "" {
 		return f.WebContentLink
 	}
-	if l, ok := f.Links["application/octet-stream"]; ok {
+	if l, ok := f.Links["application/octet-stream"]; ok && l.URL != "" {
 		return l.URL
 	}
 	for _, m := range f.Medias {
@@ -1701,11 +1708,8 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) error {
 		options = append(options, map[string]any{"id": "", "label": "原始文件", "url": u})
 	}
 	for _, m := range f.Medias {
-		if m.Link.URL != "" {
-			label := m.Resolution
-			if label == "" {
-				label = m.Name
-			}
+		if m.Link.URL != "" && m.Link.URL != mediaURL(f, "") {
+			label := mediaLabel(m)
 			options = append(options, map[string]any{"id": m.ID, "label": label, "url": m.Link.URL, "original": m.Original})
 		}
 	}

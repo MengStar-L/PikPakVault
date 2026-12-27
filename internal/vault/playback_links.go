@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -173,13 +174,20 @@ func (a *App) playbackFile(ctx context.Context, account, id string, force bool) 
 	real, _ := client.(*pikpak.Client)
 	key := playbackKey{account, id, n.RemoteID, n.State, n.Revision, n.Checked, real}
 	f, e := a.playback.get(ctx, key, force, func() (pikpak.File, error) {
-		remote, err := client.Get(ctx, n.RemoteID)
+		get := client.Get
+		if source, ok := client.(interface {
+			Playback(context.Context, string) (pikpak.File, error)
+		}); ok && isCinemaVideo(n) {
+			get = source.Playback
+		}
+		remote, err := get(ctx, n.RemoteID)
 		if err != nil {
 			return pikpak.File{}, err
 		}
 		if remote.Trashed || remote.ID != n.RemoteID || !compatible(n, remote) {
 			return pikpak.File{}, fail(409, "云端文件已移除或内容发生变化")
 		}
+		normalizeMedia(&remote)
 		return remote, nil
 	})
 	if e != nil {
@@ -202,4 +210,52 @@ func (a *App) playbackFile(ctx context.Context, account, id string, force bool) 
 		return n, pikpak.File{}, fail(409, "文件已变化，请刷新后重试")
 	}
 	return latest, f, nil
+}
+
+// Some renditions have no media_id or share one. Keep selectors stable
+// across signed URL refreshes without exposing links in proxy URLs.
+func normalizeMedia(f *pikpak.File) {
+	used, urls := map[string]bool{}, map[string]bool{}
+	out := make([]pikpak.Media, 0, len(f.Medias))
+	for _, m := range f.Medias {
+		if m.Link.URL == "" || urls[m.Link.URL] {
+			continue
+		}
+		urls[m.Link.URL] = true
+		if m.ID == "" || used[m.ID] {
+			base := "variant-" + tokenHash(jsonText([]any{m.Name, m.Resolution, m.Video, m.Original}))[:16]
+			m.ID = base
+			for i := 2; used[m.ID]; i++ {
+				m.ID = base + "-" + strconv.Itoa(i)
+			}
+		}
+		used[m.ID] = true
+		out = append(out, m)
+	}
+	f.Medias = out
+}
+func mediaLabel(m pikpak.Media) string {
+	if m.Original {
+		return "原画"
+	}
+	// Prefer the provider's explicit tier for letterboxed encodes.
+	for _, tier := range []string{"2160", "1440", "1080", "720", "540", "480", "360", "240"} {
+		if strings.Contains(m.Resolution, tier) || strings.Contains(m.Name, tier) {
+			return tier + "P"
+		}
+	}
+	h := min(m.Video.Height, m.Video.Width)
+	if h == 0 {
+		h = m.Video.Height
+	}
+	if h > 0 {
+		return strconv.Itoa(int(h)) + "P"
+	}
+	if m.Resolution != "" {
+		return m.Resolution
+	}
+	if m.Name != "" {
+		return m.Name
+	}
+	return "云端转码"
 }

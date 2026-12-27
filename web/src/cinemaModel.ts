@@ -27,6 +27,8 @@ export type Video = FileNode & {
   metadata?: FilmInfo
   lookup?: string
   matched: boolean
+  match_reason?: string
+  artVersion?: number
 }
 export type Library = { account_id: string; folders: Collection[]; items: Video[]; metadata: Record<string, FilmInfo> }
 

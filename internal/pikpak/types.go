@@ -45,11 +45,12 @@ type Link struct {
 	Expire string `json:"expire"`
 }
 type Media struct {
-	ID         string `json:"media_id"`
-	Name       string `json:"media_name"`
-	Resolution string `json:"resolution_name"`
-	Link       Link   `json:"link"`
-	Original   bool   `json:"is_origin"`
+	Video      struct{ Width, Height Number } `json:"video"`
+	ID         string                         `json:"media_id"`
+	Name       string                         `json:"media_name"`
+	Resolution string                         `json:"resolution_name"`
+	Link       Link                           `json:"link"`
+	Original   bool                           `json:"is_origin"`
 }
 type Page struct {
 	Files []File `json:"files"`

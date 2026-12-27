@@ -42,7 +42,17 @@ import {
 } from './cinemaModel'
 import type { Collection, FilmInfo, Show, Video } from './cinemaModel'
 
-function Cover({ video: v, account }: { video: Video; account: string }) {
+function Cover({
+  video: v,
+  account,
+  still = false,
+  onFailure,
+}: {
+  video: Video
+  account: string
+  still?: boolean
+  onFailure?: (bad: boolean) => void
+}) {
   const remote = v.metadata?.poster
   const thumbnail = `/api/v1/files/${encodeURIComponent(v.id)}/thumbnail`
   const fallback = `${thumbnail}?cinema=1&account=${encodeURIComponent(account)}&remote=${encodeURIComponent(v.remote_id || '')}`
@@ -53,7 +63,13 @@ function Cover({ video: v, account }: { video: Video; account: string }) {
     window.addEventListener('online', retry)
     return () => window.removeEventListener('online', retry)
   }, [errors.length])
-  const src = coverSource(remote, v.matched, fallback, errors)
+  useEffect(() => {
+    setErrors([])
+  }, [v.artVersion, remote, v.id])
+  const src = still ? coverSource(fallback, true, remote || '', errors) : coverSource(remote, v.matched, fallback, errors)
+  useEffect(() => {
+    onFailure?.(!!remote && errors.includes(remote))
+  }, [remote, errors, onFailure])
   return (
     <span aria-hidden="true" className={`cinema-cover palette-${((v.title || v.name).codePointAt(0) || 0) % 5}`}>
       <Clapperboard size={54} strokeWidth={1.25} />
@@ -216,6 +232,35 @@ export function LibraryTile({
   )
 }
 
+function useVideoActions(account: string) {
+  const client = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  async function update(item: Video, action: 'reset' | 'watched' | 'favorite') {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (action === 'favorite')
+        await api('/files/action', { account_id: account, ids: [item.id], action, favorite: !item.favorite })
+      else await api('/cinema/history/' + encodeURIComponent(item.id), { action }, 'PATCH')
+      await Promise.all(['cinema', 'files', 'detail'].map((key) => client.invalidateQueries({ queryKey: [key] })))
+      toast.success(
+        action === 'favorite'
+          ? item.favorite
+            ? '已取消收藏'
+            : '已加入收藏'
+          : action === 'reset'
+            ? '已重置播放记录'
+            : '已标记为看完',
+      )
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, update }
+}
+
 export function FilmCard({
   show,
   account,
@@ -233,6 +278,7 @@ export function FilmCard({
   recent?: boolean
   individual?: boolean
 }) {
+  const { busy, update } = useVideoActions(account)
   const v = show.current
   const title = displayName(v)
   const label = [title, episode(v)].filter(Boolean).join(' · ')
@@ -255,7 +301,7 @@ export function FilmCard({
           aria-label={`${wide ? playLabel(v) : '查看详情'} ${label}`}
           onClick={() => (wide ? play(v) : open(v))}
         >
-          <Cover video={v} account={account} />
+          <Cover video={v} account={account} still={wide && v.series} />
           {wide && (
             <span className="cinema-play">
               <PlayIcon video={v} />
@@ -284,6 +330,26 @@ export function FilmCard({
           )}
           {!watched && <Progress video={v} />}
         </button>
+        <div className="cinema-shortcuts">
+          <button
+            aria-label={v.favorite ? '取消收藏 ' + label : '收藏 ' + label}
+            title={v.favorite ? '取消收藏' : v.series ? '收藏本集' : '收藏影片'}
+            aria-pressed={!!v.favorite}
+            disabled={busy}
+            onClick={() => void update(v, 'favorite')}
+          >
+            <Heart size={16} fill={v.favorite ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            aria-label={(v.watched ? '标为未看 ' : '标为看完 ') + label}
+            title={(v.series ? '本集' : '') + (v.watched ? '标为未看' : '标为看完')}
+            aria-pressed={!!v.watched}
+            disabled={busy}
+            onClick={() => void update(v, v.watched ? 'reset' : 'watched')}
+          >
+            <CheckCircle2 size={17} />
+          </button>
+        </div>
         {!wide && (
           <button
             className="cinema-quick"
@@ -309,19 +375,37 @@ type DetailProps = {
   collection?: Collection
   account: string
   back: () => void
+  seasonOpen: boolean
+  enterSeason: (v: Video) => void
+  retry: () => void
   select: (v: Video) => void
   play: Play
   match: (v: Video) => void
   openLibrary: () => void
 }
-export function Detail({ show, video: v, collection, account, back, select, play, match, openLibrary }: DetailProps) {
-  const client = useQueryClient()
-  const [busy, setBusy] = useState(false)
+export function Detail({
+  show,
+  video: v,
+  collection,
+  account,
+  back,
+  select,
+  play,
+  match,
+  openLibrary,
+  seasonOpen,
+  enterSeason,
+  retry,
+}: DetailProps) {
+  const { busy, update } = useVideoActions(account)
   const [expanded, setExpanded] = useState(false)
   usePlaybackPreparation(v, account)
+  const [posterFailed, setPosterFailed] = useState(false)
   const seasons = [...new Set(show.videos.map((x) => x.season))]
   const episodes = show.videos.filter((x) => x.season === v.season)
-  const completed = episodes.filter((x) => x.watched).length
+  const overview = v.series && seasons.length > 1 && !seasonOpen
+  const counted = overview ? show.videos : episodes
+  const completed = counted.filter((x) => x.watched).length
   const playable = canWatch(v)
   const resume = playable && !v.watched && v.position > 0
   const title = displayName(v)
@@ -341,29 +425,6 @@ export function Detail({ show, video: v, collection, account, back, select, play
     )
       list.scrollTop = row.offsetTop - list.clientHeight / 2 + row.offsetHeight / 2
   }, [v.season, v.id])
-  async function update(item: Video, action: 'reset' | 'watched' | 'favorite') {
-    if (busy) return
-    setBusy(true)
-    try {
-      if (action === 'favorite')
-        await api('/files/action', { account_id: account, ids: [item.id], action, favorite: !item.favorite })
-      else await api('/cinema/history/' + encodeURIComponent(item.id), { action }, 'PATCH')
-      await Promise.all(['cinema', 'files', 'detail'].map((key) => client.invalidateQueries({ queryKey: [key] })))
-      toast.success(
-        action === 'favorite'
-          ? item.favorite
-            ? '已取消收藏'
-            : '已加入收藏'
-          : action === 'reset'
-            ? '已重置播放记录'
-            : '已标记为看完',
-      )
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
   const summary = v.metadata?.summary
   return (
     <motion.div
@@ -386,14 +447,22 @@ export function Detail({ show, video: v, collection, account, back, select, play
           </>
         )}
         <ChevronRight size={15} />
-        <span>{title}</span>
+        {seasonOpen ? (
+          <>
+            <button onClick={back}>{title}</button>
+            <ChevronRight size={15} />
+            <span>{seasonLabel(v.season)}</span>
+          </>
+        ) : (
+          <span>{title}</span>
+        )}
       </nav>
       <section className="cinema-feature">
         <div className="cinema-backdrop">
           <Cover video={v} account={account} />
         </div>
         <div className="cinema-poster">
-          <Cover video={v} account={account} />
+          <Cover video={v} account={account} onFailure={setPosterFailed} />
         </div>
         <div className="feature-title">
           <div className="cinema-meta">
@@ -422,7 +491,10 @@ export function Detail({ show, video: v, collection, account, back, select, play
             )}
             {v.metadata && <FilmSource film={v.metadata} />}
           </div>
-          <h2>{title}</h2>
+          <h2>
+            {title}
+            {seasonOpen ? ` · ${seasonLabel(v.season)}` : ''}
+          </h2>
           {v.metadata?.original && v.metadata.original !== title && <p>{v.metadata.original}</p>}
         </div>
         <div className="feature-data">
@@ -466,6 +538,17 @@ export function Detail({ show, video: v, collection, account, back, select, play
               </IconButton>
             )}
           </div>
+          {collection?.online && (posterFailed || v.match_reason || !v.matched) && (
+            <div role="status" className="match-reason">
+              {posterFailed ? '在线海报加载失败，已尝试文件封面' : !v.matched ? '正在匹配影片资料…' : v.match_reason}
+              {v.matched && (
+                <button className="cinema-link" onClick={retry}>
+                  <RefreshCw size={13} />
+                  重试
+                </button>
+              )}
+            </div>
+          )}
           {summary && (
             <div className="feature-synopsis">
               <p className={expanded || summary.length <= 140 ? '' : 'clamped'}>{summary}</p>
@@ -495,74 +578,87 @@ export function Detail({ show, video: v, collection, account, back, select, play
       {v.series && (
         <section className="cinema-seasons">
           <div className="cinema-section-head">
-            <h2>分集</h2>
+            <h2>{overview ? '季' : seasonOpen ? '分集' : seasonLabel(v.season)}</h2>
             <span className="cinema-count">
-              已看 {completed} / {episodes.length}
+              已看 {completed} / {counted.length}
             </span>
           </div>
-          <div className="season-tabs" role="group" aria-label="选择季">
-            {seasons.map((season) => (
-              <button
-                key={season}
-                ref={season === v.season ? activeSeason : undefined}
-                aria-pressed={v.season === season}
-                onClick={() => {
-                  if (v.season === season) return
-                  const seasonVideos = show.videos.filter((x) => x.season === season)
-                  select(
-                    show.current.season === season ? show.current : seasonVideos.find((x) => !x.watched) || seasonVideos[0],
-                  )
-                }}
-              >
-                {seasonLabel(season)}
-              </button>
-            ))}
-          </div>
-          <div className="season-episodes">
-            {episodes.map((x, i) => {
-              const name = x.episode ? `第 ${x.episode} 集` : `第 ${i + 1} 集`
-              return (
-                <div
-                  className="cinema-episode"
-                  key={x.id}
-                  ref={v.id === x.id ? activeRow : undefined}
-                  data-active={x.id === v.id}
+          {overview && (
+            <div className="season-tabs season-posters" role="group" aria-label="选择季">
+              {seasons.map((season) => (
+                <button
+                  key={season}
+                  ref={season === v.season ? activeSeason : undefined}
+                  aria-pressed={v.season === season}
+                  onClick={() => {
+                    const seasonVideos = show.videos.filter((x) => x.season === season)
+                    enterSeason(
+                      show.current.season === season
+                        ? show.current
+                        : seasonVideos.find((x) => !x.watched) || seasonVideos[0],
+                    )
+                  }}
                 >
-                  <button
-                    className="episode-play"
-                    aria-label={`${playLabel(x)} ${name}`}
-                    title={playLabel(x)}
-                    onClick={() => {
-                      select(x)
-                      play(x)
-                    }}
+                  <span className="season-art">
+                    <Cover account={account} video={show.videos.find((x) => x.season === season)!} />
+                    <b>{show.videos.filter((x) => x.season === season && !x.watched).length || <Check size={14} />}</b>
+                  </span>
+                  {seasonLabel(season)}
+                </button>
+              ))}
+            </div>
+          )}
+          {!overview && (
+            <div className="season-episodes">
+              {episodes.map((x, i) => {
+                const name = x.episode ? `第 ${x.episode} 集` : `第 ${i + 1} 集`
+                return (
+                  <div
+                    className="cinema-episode"
+                    key={x.id}
+                    ref={v.id === x.id ? activeRow : undefined}
+                    data-active={x.id === v.id}
                   >
-                    <PlayIcon video={x} />
-                  </button>
-                  <button className="episode-info" title={x.name} aria-pressed={v.id === x.id} onClick={() => select(x)}>
-                    <strong>
-                      {name}
-                      {x.favorite && <Heart size={13} fill="currentColor" />}
-                      {!canWatch(x) && <small>{x.transfer ? '传输中' : '待恢复'}</small>}
-                    </strong>
-                    <span>{x.name}</span>
-                  </button>
-                  <div className="episode-time">
-                    {progressLabel(x)}
-                    {!!x.position && !x.watched && <Progress video={x} />}
+                    <button
+                      className="episode-play"
+                      aria-label={`${playLabel(x)} ${name}`}
+                      title={playLabel(x)}
+                      onClick={() => {
+                        select(x)
+                        play(x)
+                      }}
+                    >
+                      <Cover video={x} account={account} still />
+                      <span>
+                        <PlayIcon video={x} />
+                      </span>
+                      <Progress video={x} />
+                    </button>
+                    <button className="episode-info" title={x.name} aria-pressed={v.id === x.id} onClick={() => select(x)}>
+                      <strong>
+                        {name}
+                        {x.favorite && <Heart size={13} fill="currentColor" />}
+                        {!canWatch(x) && <small>{x.transfer ? '传输中' : '待恢复'}</small>}
+                      </strong>
+                      <span>{x.name}</span>
+                    </button>
+                    <div className="episode-time">
+                      {progressLabel(x)}
+                      {!!x.position && !x.watched && <Progress video={x} />}
+                    </div>
+                    <IconButton
+                      label={`${name}${x.watched ? '标为未看' : '标为看完'}`}
+                      active={!!x.watched}
+                      disabled={busy}
+                      onClick={() => void update(x, x.watched ? 'reset' : 'watched')}
+                    >
+                      <CheckCircle2 size={18} />
+                    </IconButton>
                   </div>
-                  <IconButton
-                    label={`${name}${x.watched ? '标为未看' : '标为看完'}`}
-                    active={!!x.watched}
-                    disabled={busy}
-                    onClick={() => void update(x, x.watched ? 'reset' : 'watched')}
-                  >
-                    <CheckCircle2 size={18} />
-                  </IconButton>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
         </section>
       )}
     </motion.div>

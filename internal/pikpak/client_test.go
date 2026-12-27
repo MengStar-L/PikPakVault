@@ -342,3 +342,28 @@ func TestVerifiedSigninTokenDoesNotBypassRefreshRestriction(t *testing.T) {
 		t.Fatal("refresh restriction was ignored", err, requests)
 	}
 }
+
+func TestPlaybackRequestsCacheRenditionsAndRetainsOriginal(t *testing.T) {
+	var usages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		usages = append(usages, q.Get("usage"))
+		if q.Get("usage") == "CACHE" {
+			if q.Get("_magic") != "2021" {
+				t.Error("missing media parameter")
+			}
+			ioBody := `{"id":"video","size":"10","medias":[{"media_id":"hd","video":{"width":"1920","height":1080},"link":{"url":"https://cdn.example/hd"}},{"video":{"width":1280,"height":"720"},"link":{"url":"https://cdn.example/sd"}}]}`
+			w.Write([]byte(ioBody))
+			return
+		}
+		w.Write([]byte(`{"id":"video","size":"10","web_content_link":"https://cdn.example/original"}`))
+	}))
+	defer srv.Close()
+	c := New(Credentials{AccessToken: "token", CaptchaToken: "captcha"})
+	c.DriveURL = srv.URL
+	c.RequestInterval = 0
+	f, err := c.Playback(context.Background(), "video")
+	if err != nil || len(f.Medias) != 2 || f.Medias[0].Video.Height != 1080 || f.Medias[1].Video.Height != 720 || f.WebContentLink == "" || strings.Join(usages, ",") != "CACHE,FETCH" {
+		t.Fatal(err, usages, f)
+	}
+}

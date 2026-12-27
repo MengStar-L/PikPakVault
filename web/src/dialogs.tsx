@@ -190,9 +190,10 @@ export function MediaViewer({
         ? `/api/v1/files/${file.id}/content?proxy=1&media=${encodeURIComponent(current.id)}&account=${encodeURIComponent(account)}`
         : current.url
       : ''
+  const rendition = type === 'video' && !!current?.id && !current.original
   const source = useMemo(
-    () => playerSource(src, current?.url || '', q.data?.file.mime || '', file?.name || ''),
-    [src, current?.url, q.data?.file.mime, file?.name],
+    () => playerSource(src, current?.url || '', rendition ? 'video/mp4' : q.data?.file.mime || '', file?.name || ''),
+    [src, current?.url, rendition, q.data?.file.mime, file?.name],
   )
   const pdf = !!file && /\.pdf$/i.test(file.name)
   const text = !!file && (/\.(txt|md|json|csv|log|srt|vtt|yaml|yml)$/i.test(file.name) || file.mime.startsWith('text/'))
@@ -291,12 +292,18 @@ export function MediaViewer({
               <span>{potplayer.busy ? '正在获取地址…' : '使用 PotPlayer 播放'}</span>
             </button>
           )}
+          {type === 'video' && current && q.data?.options.length === 1 && (
+            <span className="only-quality" title="PikPak 当前只提供这一档清晰度，可刷新播放地址重新获取">
+              {current.original || current.id === '' ? '仅原画' : current.label}
+            </span>
+          )}
           {q.data && q.data.options.length > 1 && (
             <select
               aria-label="播放清晰度"
               value={current?.id || ''}
               onChange={(e) => {
                 remember()
+                refreshes.current = 0
                 setQuality(e.target.value)
               }}
             >

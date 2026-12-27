@@ -23,15 +23,16 @@ type cinemaFolder struct {
 
 type cinemaVideo struct {
 	Node
-	Folder    string `json:"folder"`
-	Title     string `json:"title"`
-	Year      string `json:"year,omitempty"`
-	Series    bool   `json:"series"`
-	Season    int    `json:"season,omitempty"`
-	Episode   int    `json:"episode,omitempty"`
-	Group     string `json:"group"`
-	LookupKey string `json:"lookup,omitempty"`
-	Matched   bool   `json:"matched"`
+	Folder      string `json:"folder"`
+	Title       string `json:"title"`
+	Year        string `json:"year,omitempty"`
+	Series      bool   `json:"series"`
+	Season      int    `json:"season,omitempty"`
+	Episode     int    `json:"episode,omitempty"`
+	Group       string `json:"group"`
+	LookupKey   string `json:"lookup,omitempty"`
+	MatchReason string `json:"match_reason,omitempty"`
+	Matched     bool   `json:"matched"`
 }
 
 var (
@@ -260,15 +261,30 @@ func cinemaOwner(id string, folders map[string]cinemaFolder, parents map[string]
 }
 
 func (a *App) cinemaList(w http.ResponseWriter, r *http.Request) error {
-	tx, err := a.Store.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+	lib, err := a.cinemaLibrary(r.Context())
+	if err == nil {
+		writeJSON(w, 200, lib)
+	}
+	return err
+}
+
+type cinemaLibrary struct {
+	AccountID string               `json:"account_id"`
+	Folders   []cinemaFolder       `json:"folders"`
+	Items     []cinemaVideo        `json:"items"`
+	Metadata  map[string]*filmInfo `json:"metadata"`
+}
+
+func (a *App) cinemaLibrary(ctx context.Context) (cinemaLibrary, error) {
+	tx, err := a.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return cinemaLibrary{}, err
 	}
 	defer tx.Rollback()
 	account := a.activeFromTx(tx)
 	folders, parents, err := cinemaFolders(tx)
 	if err != nil {
-		return err
+		return cinemaLibrary{}, err
 	}
 	owners := map[string]cinemaFolder{}
 	for _, f := range folders {
@@ -281,28 +297,28 @@ func (a *App) cinemaList(w http.ResponseWriter, r *http.Request) error {
 	if len(owners) > 0 {
 		operations, e := nodeJobs(tx, account)
 		if e != nil {
-			return e
+			return cinemaLibrary{}, e
 		}
 		cache, e := readFilmCache(tx)
 		if e != nil {
-			return e
+			return cinemaLibrary{}, e
 		}
 		// UNION also de-duplicates roots after folder moves. No remote listing or
 		// signed thumbnail/playback links are needed to build the catalogue.
-		rows, e := tx.QueryContext(r.Context(), `WITH RECURSIVE dirs(id) AS (
+		rows, e := tx.QueryContext(ctx, `WITH RECURSIVE dirs(id) AS (
  SELECT node_id FROM cinema_folders UNION SELECT n.id FROM nodes n JOIN dirs d ON n.parent_id=d.id WHERE n.kind='folder' AND n.trashed=0)
  SELECT n.id,n.parent_id,n.name,n.kind,n.size,n.mime,n.favorite,n.created,n.modified,n.position,n.duration,n.watched,n.played_at,
  COALESCE(b.state,'unbound'),COALESCE(b.remote_id,'')
  FROM dirs d JOIN nodes n ON n.parent_id=d.id LEFT JOIN bindings b ON b.node_id=n.id AND b.account_id=?
  WHERE n.trashed=0 AND n.kind='file' ORDER BY n.created DESC,n.id`, account)
 		if e != nil {
-			return e
+			return cinemaLibrary{}, e
 		}
 		for rows.Next() {
 			var n Node
 			if err = rows.Scan(&n.ID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.Mime, &n.Favorite, &n.Created, &n.Modified, &n.Position, &n.Duration, &n.Watched, &n.PlayedAt, &n.State, &n.RemoteID); err != nil {
 				rows.Close()
-				return err
+				return cinemaLibrary{}, err
 			}
 			if !isCinemaVideo(n) {
 				continue
@@ -323,7 +339,11 @@ func (a *App) cinemaList(w http.ResponseWriter, r *http.Request) error {
 					if hit.Info != nil {
 						metadata[v.LookupKey] = hit.Info
 					}
-					v.Matched = hit.valid()
+					v.Matched = hit.valid() && (hit.Info != nil || hit.Reason != "")
+					v.MatchReason = hit.Reason
+					if hit.Info != nil && hit.Info.Poster == "" {
+						v.MatchReason = "已匹配片名，资料源未提供海报"
+					}
 				} else {
 					v.Matched = false
 				}
@@ -332,14 +352,13 @@ func (a *App) cinemaList(w http.ResponseWriter, r *http.Request) error {
 		}
 		rows.Close()
 		if err = rows.Err(); err != nil {
-			return err
+			return cinemaLibrary{}, err
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return err
+		return cinemaLibrary{}, err
 	}
-	writeJSON(w, 200, map[string]any{"account_id": account, "folders": folders, "items": items, "metadata": metadata})
-	return nil
+	return cinemaLibrary{account, folders, items, metadata}, nil
 }
 
 func (a *App) cinemaItem(ctx context.Context, id string) (cinemaVideo, cinemaFolder, error) {
