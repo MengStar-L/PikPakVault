@@ -371,7 +371,33 @@ export function FolderDialog({
         if (!submitting.current) close()
       }}
     >
-      <div className="folder-picker" aria-label="文件夹选择器">
+      <div
+        className="folder-picker"
+        aria-label="文件夹选择器"
+        onKeyDown={(e) => {
+          if (
+            locked ||
+            !e.currentTarget.contains(e.target as Node) ||
+            e.target instanceof HTMLInputElement ||
+            e.defaultPrevented
+          )
+            return
+          if (e.key === 'Backspace' && canGoUp) {
+            e.preventDefault()
+            navigate(crumbs.slice(0, -1))
+            return
+          }
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+          const rows = Array.from(scroller.current!.querySelectorAll<HTMLButtonElement>('.folder-pick'))
+          if (!rows.length) return
+          e.preventDefault()
+          const i = rows.indexOf(document.activeElement as HTMLButtonElement)
+          const index = i < 0 ? (e.key === 'ArrowDown' ? 0 : rows.length - 1) : i + (e.key === 'ArrowDown' ? 1 : -1)
+          const row = rows[Math.max(0, Math.min(rows.length - 1, index))]
+          row.focus()
+          row.click()
+        }}
+      >
         <div className="picker-toolbar" ref={heading} tabIndex={-1}>
           <button
             type="button"
@@ -536,27 +562,7 @@ export function FolderDialog({
             </div>
           </div>
         )}
-        <div
-          className="picker-list"
-          aria-busy={q.isFetching}
-          ref={scroller}
-          onKeyDown={(e) => {
-            if (locked || !e.currentTarget.contains(e.target as Node)) return
-            if (e.key === 'Backspace' && canGoUp) {
-              e.preventDefault()
-              navigate(crumbs.slice(0, -1))
-              return
-            }
-            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-            const rows = Array.from(scroller.current!.querySelectorAll<HTMLButtonElement>('.folder-pick'))
-            if (!rows.length) return
-            e.preventDefault()
-            const i = rows.indexOf(document.activeElement as HTMLButtonElement)
-            const row = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]
-            row.focus()
-            row.click()
-          }}
-        >
+        <div className="picker-list" aria-busy={q.isFetching} ref={scroller}>
           {q.isPending || text.trim() !== filter ? (
             <div className="picker-message" role="status">
               <LoaderCircle size={21} className="spin" />
