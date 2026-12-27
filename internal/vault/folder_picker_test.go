@@ -75,6 +75,18 @@ func TestFolderPickerPaginationStaysWithinParent(t *testing.T) {
 	if got := read("parent=picker-parent&transfers=0&limit=500"); got.Total != 206 || len(got.Files) != 206 {
 		t.Fatalf("unfiltered listing changed: total=%d count=%d", got.Total, len(got.Files))
 	}
+	if got := read("parent=picker-parent&transfers=0&picker=1&kind=folder&folder_name=102"); got.Total != 1 || got.Files[0].ID != "picker-folder-102" {
+		t.Fatal("failed to filter across pages", got)
+	}
+	if got := read("parent=picker-parent&transfers=0&picker=1&kind=folder&folder_name=nested"); got.Total != 0 {
+		t.Fatal("picker search escaped current directory", got)
+	}
+	for _, invalid := range []string{"picker-trashed", "picker-file-000", "not-found"} {
+		w := request(t, handler, "GET", "/api/v1/files?picker=1&kind=folder&parent="+invalid, nil, "")
+		if w.Code != 409 {
+			t.Fatalf("invalid folder %s accepted: %d", invalid, w.Code)
+		}
+	}
 	// The sidebar's existing folders view remains global, even when a parent is supplied.
 	if got := read("view=folders&parent=picker-parent&transfers=0&limit=500"); got.Total != 106 || len(got.Files) != 106 {
 		t.Fatalf("global folders view changed: total=%d count=%d", got.Total, len(got.Files))

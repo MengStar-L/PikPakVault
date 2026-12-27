@@ -1,3 +1,5 @@
+import {playbackOption,readPlaybackQuality} from './playbackQuality'
+import {mediaEndpoint} from './usePlaybackPreparation'
 import { jobDisplayState } from './api'
 import type { MediaData } from './api'
 import { canPlayExternally, usePotPlayer } from './usePotPlayer'
@@ -5,9 +7,8 @@ import { usePlaybackProgress } from './usePlaybackProgress'
 import { JobLane, RecoveryLanesNote } from './JobLane'
 import { TaskDetail } from './TaskDetail'
 import { useJobRetry } from './useJobRetry'
-import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { folderPath, FolderPickerPanel, useFolderPage } from './FolderPicker'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FolderField } from './FolderPicker'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { MediaPlayer, MediaProvider, isHLSProvider, AUDIO_TYPES, VIDEO_TYPES } from '@vidstack/react'
@@ -20,16 +21,15 @@ import { toast } from 'sonner'
 import { MonitorPlay, ArrowDownToLine, ArrowRight, ChevronDown, Copy, FileText, Folder, Link2, LoaderCircle, Pause, Play, Plus, RefreshCw, ShieldCheck, ZoomIn, ZoomOut, RotateCcw, AlertCircle, Server, Wifi } from 'lucide-react'
 import { api, bytes, date, fileType } from './api'
 import type { Account, Entry, FileNode, Job, Source } from './api'
-import { BackupNote, EmptyState, ErrorState, FileIcon, FolderPicker, IconButton, Loading, Modal, Status } from './components'
+import { BackupNote, EmptyState, ErrorState, FileIcon, IconButton, Loading, Modal, Status } from './components'
 
 export function ImportDialog({open,parent,onClose}:{open:boolean;parent:string;onClose:()=>void}){
-  const client=useQueryClient();const [text,setText]=useState('');const [pass,setPass]=useState('');const [target,setTarget]=useState(parent);const [targetName,setTargetName]=useState('当前文件夹');const [picker,setPicker]=useState(false);const [folderEditing,setFolderEditing]=useState(false);const [entries,setEntries]=useState<Entry[]|null>(null);const [selected,setSelected]=useState<string[]>([]);const [busy,setBusy]=useState(false);const [previewing,setPreviewing]=useState(false);const [error,setError]=useState('');
-  useEffect(()=>{if(open){setTarget(parent);setTargetName(parent==='root'?'我的文件':'正在读取路径…');setPicker(false);setError('')}},[open,parent]);
-  const reduce=useReducedMotion();const destination=useFolderPage(target,0,open);const targetPath=destination.data?folderPath(destination.data.breadcrumbs):targetName;
+  const client=useQueryClient();const [text,setText]=useState('');const [pass,setPass]=useState('');const [target,setTarget]=useState(parent);const [entries,setEntries]=useState<Entry[]|null>(null);const [selected,setSelected]=useState<string[]>([]);const [busy,setBusy]=useState(false);const [previewing,setPreviewing]=useState(false);const [error,setError]=useState('');
+  useEffect(()=>{if(open){setTarget(parent);setError('')}},[open,parent]);
   const links=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);const isShare=links.length===1&&/^https:\/\//i.test(links[0]);
   async function preview(){setPreviewing(true);setError('');try{const v=await api<{entries:Entry[]}>('/imports/preview',{link:links[0],pass_code:pass});setEntries(v.entries);setSelected(v.entries.filter(e=>!e.path.includes('/')).map(e=>e.id))}catch(e){setError((e as Error).message)}finally{setPreviewing(false)}}
-  async function submit(e:React.FormEvent){e.preventDefault();if(folderEditing||busy)return;setBusy(true);setError('');try{await api('/imports',{items:links.map(link=>({link,pass_code:pass,parent_id:target,selected:entries?selected:[],preview:entries?.filter(entry=>selected.includes(entry.id)&&!entry.path.includes('/'))||[]}))});toast.success(`${links.length} 个来源已保存，开始云端转存`);setText('');setPass('');setEntries(null);client.invalidateQueries({queryKey:['jobs']});client.invalidateQueries({queryKey:['summary']});client.invalidateQueries({queryKey:['files']});onClose()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
-  return <Modal open={open} onClose={onClose} title="添加资源" wide><form className="import-form" onSubmit={submit}><div className="modal-body import-body"><div className="source-tabs"><span className="active"><Link2 size={16}/>磁链或 PikPak 分享链接</span><span>每行一条</span></div><label className="sr-only" htmlFor="import-links">资源链接</label><div className="link-textarea"><Link2 size={20}/><textarea id="import-links" autoFocus required value={text} onChange={e=>{setText(e.target.value);setEntries(null);setSelected([])}} placeholder={'magnet:?xt=urn:btih:…\nhttps://mypikpak.com/s/…'} rows={4}/><span>{links.length} / 100</span></div>{isShare&&<div className="share-code-row"><label>分享提取码 <span className="muted">（如有）</span><input value={pass} onChange={e=>{setPass(e.target.value);setEntries(null)}} placeholder="输入提取码" autoComplete="off"/></label><button type="button" className="button secondary" disabled={previewing} onClick={preview}>{previewing?<LoaderCircle size={16} className="spin"/>:<FileText size={16}/>}预览分享</button></div>}{entries&&<div className="share-preview"><div className="share-preview-head"><strong>选择要保存的内容</strong><button type="button" onClick={()=>setSelected(selected.length?[]:entries.filter(e=>!e.path.includes('/')).map(e=>e.id))}>{selected.length?'取消全选':'全选'}</button></div>{entries.filter(e=>!e.path.includes('/')).map(entry=><label className="share-entry" key={entry.id}><input type="checkbox" checked={selected.includes(entry.id)} onChange={()=>setSelected(s=>s.includes(entry.id)?s.filter(id=>id!==entry.id):[...s,entry.id])}/>{entry.kind==='folder'?<Folder size={18}/>:<FileText size={18}/>}<span>{entry.name}{entry.kind==='folder'&&<small>包含 {entries.filter(e=>e.path.startsWith(entry.path+'/')).length} 个子项目</small>}</span><small>{entry.kind==='folder'?'文件夹':bytes(entry.size)}</small></label>)}</div>}<div className="destination-section"><div className="destination-row"><span><Folder size={18}/>保存到</span><button type="button" aria-expanded={picker} aria-controls="import-folder-picker" disabled={folderEditing} onClick={()=>setPicker(v=>!v)}><span className="destination-path" title={targetPath}>{targetPath}</span><span className="destination-toggle">{picker?'收起':'更改'}<motion.span animate={{rotate:picker?180:0}} transition={{duration:reduce?0:.22}}><ChevronDown size={15}/></motion.span></span></button></div><AnimatePresence initial={false}>{picker&&<FolderPickerPanel id="import-folder-picker"><FolderPicker value={target} onBusyChange={setFolderEditing} onChange={(id,_name,path)=>{setTarget(id);setTargetName(path)}}/></FolderPickerPanel>}</AnimatePresence></div>{error&&<div className="inline-error" role="alert">{error}</div>}</div><div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>取消</button><button className="button primary" disabled={busy||folderEditing||!links.length||links.length>100||!!entries&&!selected.length}>{busy?<LoaderCircle className="spin" size={16}/>:<Plus size={17}/>}开始保存</button></div></form></Modal>
+  async function submit(e:React.FormEvent){e.preventDefault();if(busy)return;setBusy(true);setError('');try{await api('/imports',{items:links.map(link=>({link,pass_code:pass,parent_id:target,selected:entries?selected:[],preview:entries?.filter(entry=>selected.includes(entry.id)&&!entry.path.includes('/'))||[]}))});toast.success(`${links.length} 个来源已保存，开始云端转存`);setText('');setPass('');setEntries(null);client.invalidateQueries({queryKey:['jobs']});client.invalidateQueries({queryKey:['summary']});client.invalidateQueries({queryKey:['files']});onClose()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <Modal open={open} onClose={onClose} title="添加资源" wide><form className="import-form" onSubmit={submit}><div className="modal-body import-body"><div className="source-tabs"><span className="active"><Link2 size={16}/>磁链或 PikPak 分享链接</span><span>每行一条</span></div><label className="sr-only" htmlFor="import-links">资源链接</label><div className="link-textarea"><Link2 size={20}/><textarea id="import-links" autoFocus required value={text} onChange={e=>{setText(e.target.value);setEntries(null);setSelected([])}} placeholder={'magnet:?xt=urn:btih:…\nhttps://mypikpak.com/s/…'} rows={4}/><span>{links.length} / 100</span></div>{isShare&&<div className="share-code-row"><label>分享提取码 <span className="muted">（如有）</span><input value={pass} onChange={e=>{setPass(e.target.value);setEntries(null)}} placeholder="输入提取码" autoComplete="off"/></label><button type="button" className="button secondary" disabled={previewing} onClick={preview}>{previewing?<LoaderCircle size={16} className="spin"/>:<FileText size={16}/>}预览分享</button></div>}{entries&&<div className="share-preview"><div className="share-preview-head"><strong>选择要保存的内容</strong><button type="button" onClick={()=>setSelected(selected.length?[]:entries.filter(e=>!e.path.includes('/')).map(e=>e.id))}>{selected.length?'取消全选':'全选'}</button></div>{entries.filter(e=>!e.path.includes('/')).map(entry=><label className="share-entry" key={entry.id}><input type="checkbox" checked={selected.includes(entry.id)} onChange={()=>setSelected(s=>s.includes(entry.id)?s.filter(id=>id!==entry.id):[...s,entry.id])}/>{entry.kind==='folder'?<Folder size={18}/>:<FileText size={18}/>}<span>{entry.name}{entry.kind==='folder'&&<small>包含 {entries.filter(e=>e.path.startsWith(entry.path+'/')).length} 个子项目</small>}</span><small>{entry.kind==='folder'?'文件夹':bytes(entry.size)}</small></label>)}</div>}<FolderField value={target} onChange={setTarget} disabled={busy}/>{error&&<div className="inline-error" role="alert">{error}</div>}</div><div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>取消</button><button className="button primary" disabled={busy||!links.length||links.length>100||!!entries&&!selected.length}>{busy?<LoaderCircle className="spin" size={16}/>:<Plus size={17}/>}开始保存</button></div></form></Modal>
 }
 
 export function DetailDrawer({file,onClose}:{file:FileNode|null;onClose:()=>void}){
@@ -115,17 +115,288 @@ function playerSource(src: string, originalURL: string, mime: string, name: stri
   return contentType ? { src, type: contentType } as PlayerSrc : src
 }
 
-export function MediaViewer({file,onClose,next}:{file:FileNode|null;onClose:()=>void;next?:{name:string;open:()=>void}}){
-  const potplayer=usePotPlayer(file?.id)
-  const q=useQuery({queryKey:['media',file?.id],queryFn:()=>api<MediaData>(`/files/${file!.id}/media`),enabled:!!file,staleTime:0,gcTime:0,retry:false,refetchOnWindowFocus:false});
-  const [proxy,setProxy]=useState(false);const [quality,setQuality]=useState('');const [zoom,setZoom]=useState(1);const [error,setError]=useState('');const player=useRef<MediaPlayerInstance>(null);const playback=usePlaybackProgress(file?.id,player);const resumed=useRef(false);const resumeAt=useRef(0);const refreshes=useRef(0);
-  useEffect(()=>{setProxy(false);setQuality('');setZoom(1);setError('');resumed.current=false;resumeAt.current=file?.position||0;refreshes.current=0},[file?.id]);
-  useEffect(()=>{if(q.data){setProxy(q.data.proxy_default);resumeAt.current=q.data.file.position||0}},[q.data?.file.id]);
-  const current=q.data?.options.find(o=>o.id===quality)||q.data?.options[0];const src=file?(proxy?`/api/v1/files/${file.id}/content?proxy=1&media=${encodeURIComponent(current?.id||'')}`:current?.url||''):'';const type=file?fileType(file):'document';const pdf=!!file&&/\.pdf$/i.test(file.name);const text=!!file&&(/\.(txt|md|json|csv|log|srt|vtt|yaml|yml)$/i.test(file.name)||file.mime.startsWith('text/'));
-  const textQuery=useQuery({queryKey:['text-preview',file?.id,src],enabled:!!file&&text&&!!src,queryFn:async()=>{const response=await fetch(proxy?`/api/v1/files/${file!.id}/content?proxy=1&text=1`:src);if(!response.ok)throw new Error(`预览失败（HTTP ${response.status}），可切换服务器中转或下载查看。`);const length=Number(response.headers.get('Content-Length'));if(length>1048576)throw new Error('文本预览限 1 MB，请下载查看。');const reader=response.body?.getReader();if(!reader)return '';const decoder=new TextDecoder();let count=0,value='';while(true){const chunk=await reader.read();if(chunk.done)break;count+=chunk.value.length;if(count>1048576){await reader.cancel();throw new Error('文本预览限 1 MB，请下载查看。')}value+=decoder.decode(chunk.value,{stream:true})}return value+decoder.decode()},retry:false});
-  async function refresh(){resumeAt.current=player.current?.currentTime||resumeAt.current;resumed.current=false;setError('');await q.refetch()}
-  function switchDelivery(){resumeAt.current=player.current?.currentTime||resumeAt.current;resumed.current=false;setError('');setProxy(!proxy)}
-  async function playbackError(){if(refreshes.current<1){refreshes.current++;await refresh()}else setError('暂时无法播放此资源。可以切换服务器中转，或下载后使用本地播放器打开。')}
-  function close(){playback.pause();onClose()}
-  return <Modal open={!!file} onClose={close} title={file?.name||'预览'} wide className="media-modal"><div className="media-toolbar"><div className="delivery-toggle"><button className={!proxy?'active':''} onClick={()=>proxy&&switchDelivery()}><Wifi size={14}/>浏览器直连</button><button className={proxy?'active':''} onClick={()=>!proxy&&switchDelivery()}><Server size={14}/>服务器中转</button></div><div className="media-tools">{file&&type==='video'&&<button className="button secondary potplayer-button" disabled={!!potplayer.busy||!canPlayExternally(file)} onClick={()=>void potplayer.play(file,current?.id||'',()=>{player.current?.pause()})} title="在本机 PotPlayer 中直连播放">{potplayer.busy?<LoaderCircle size={16} className="spin"/>:<MonitorPlay size={16}/>}<span>{potplayer.busy?'正在获取地址…':'使用 PotPlayer 播放'}</span></button>}{q.data&&q.data.options.length>1&&<select aria-label="播放清晰度" value={quality} onChange={e=>{resumeAt.current=player.current?.currentTime||resumeAt.current;resumed.current=false;setQuality(e.target.value)}}>{q.data.options.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</select>}{type==='image'&&<><IconButton label="缩小" onClick={()=>setZoom(Math.max(.25,zoom-.25))}><ZoomOut size={17}/></IconButton><span>{Math.round(zoom*100)}%</span><IconButton label="放大" onClick={()=>setZoom(Math.min(4,zoom+.25))}><ZoomIn size={17}/></IconButton></>}<IconButton label="刷新播放地址" onClick={refresh}><RefreshCw size={16}/></IconButton>{file&&<a className="icon-button" aria-label="下载文件" href={`/api/v1/files/${file.id}/content?download=1&proxy=${proxy?'1':'0'}`} target="_blank" rel="noreferrer"><ArrowDownToLine size={18}/></a>}</div></div><div className={`media-stage ${type} ${pdf?'pdf':''}`}>{q.isLoading?<Loading/>:q.error?<ErrorState error={q.error} retry={refresh}/>:!src?<EmptyState icon={FileText} title="这个文件暂时没有可用预览" description="可以尝试刷新链接，或先恢复资源。"/>:type==='video'||type==='audio'?<><MediaPlayer ref={player} src={playerSource(src,current?.url||'',q.data?.file.mime||'',file?.name||'')} onProviderChange={provider=>{if(isHLSProvider(provider))provider.library=()=>import('hls.js')}} title={file?.name} playsInline onPlaying={playback.playing} onPause={playback.pause} onEnded={playback.ended} onCanPlay={()=>{if(!resumed.current&&player.current){const t=resumeAt.current;player.current.currentTime=Number.isFinite(player.current.duration)&&player.current.duration>0&&t>=player.current.duration?0:t;resumed.current=true}}} onTimeUpdate={detail=>playback.tick(detail.currentTime)} onError={playbackError}><MediaProvider/>{type==='audio'?<DefaultAudioLayout icons={defaultLayoutIcons}/>:<DefaultVideoLayout icons={defaultLayoutIcons}/>}</MediaPlayer>{error&&<div className="player-error" role="alert"><AlertCircle size={20}/><p>{error}</p><button className="button secondary" onClick={switchDelivery}>切换传输方式</button></div>}</>:type==='image'?<img src={src} alt={file?.name} style={{transform:`scale(${zoom})`}} onError={()=>setError('图片加载失败，可切换中转后重试。')}/>:pdf?<iframe title={file?.name||'PDF 预览'} src={src}/>:text?textQuery.isLoading?<Loading/>:textQuery.error?<ErrorState error={textQuery.error} retry={()=>textQuery.refetch()}/>:<pre className="text-preview">{textQuery.data}</pre>:<EmptyState icon={FileText} title="下载后，继续探索" description="这个格式暂不支持在线预览，请使用本地应用打开。"><a className="button primary" href={`/api/v1/files/${file?.id}/content?download=1&proxy=${proxy?'1':'0'}`} target="_blank" rel="noreferrer"><ArrowDownToLine size={17}/>下载文件</a></EmptyState>}{error&&type==='image'&&<div className="player-error">{error}</div>}</div><div className="media-footer"><span>{file&&bytes(file.size)}<i/>{file?.mime||file?.name.split('.').at(-1)?.toUpperCase()}</span>{next&&<button type="button" className="cinema-next" title={next.name} onClick={()=>{playback.pause();next.open()}}>下一集 <ArrowRight size={14}/></button>}<span>{proxy?'文件流量经过你的服务器' :'文件流量直接来自 PikPak'}</span></div></Modal>
+export function MediaViewer({
+  file,
+  onClose,
+  next,
+  account,
+}: {
+  account: string
+  file: FileNode | null
+  onClose: () => void
+  next?: { name: string; open: () => void }
+}) {
+  const potplayer = usePotPlayer(file?.id, account)
+  const [generation, setGeneration] = useState(0)
+  const q = useQuery({
+    queryKey: ['media', file?.id, account, generation],
+    queryFn: () => api<MediaData>(mediaEndpoint(file!.id, account) + (generation ? '&refresh=1' : '')),
+    enabled: !!file,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const [route, setRoute] = useState<boolean>()
+  const proxy = route ?? q.data?.proxy_default ?? false
+  const [quality, setQuality] = useState<string>()
+  const [preference] = useState(readPlaybackQuality)
+  const [zoom, setZoom] = useState(1)
+  const [error, setError] = useState('')
+  const player = useRef<MediaPlayerInstance>(null)
+  const playback = usePlaybackProgress(file?.id, player)
+  const resumed = useRef(false)
+  const resumeAt = useRef<number | null>(null)
+  const refreshes = useRef(0)
+  const type = file ? fileType(file) : 'document'
+  const current = q.data && playbackOption(q.data.options, quality, type === 'video' ? preference : 'original')
+  const src =
+    file && current
+      ? proxy
+        ? `/api/v1/files/${file.id}/content?proxy=1&media=${encodeURIComponent(current.id)}&account=${encodeURIComponent(account)}`
+        : current.url
+      : ''
+  const source = useMemo(
+    () => playerSource(src, current?.url || '', q.data?.file.mime || '', file?.name || ''),
+    [src, current?.url, q.data?.file.mime, file?.name],
+  )
+  const pdf = !!file && /\.pdf$/i.test(file.name)
+  const text = !!file && (/\.(txt|md|json|csv|log|srt|vtt|yaml|yml)$/i.test(file.name) || file.mime.startsWith('text/'))
+  function resume() {
+    if (resumed.current || !player.current) return
+    const t = resumeAt.current ?? q.data?.file.position ?? file?.position ?? 0
+    const duration = player.current.duration
+    if (t > 0 && (!Number.isFinite(duration) || duration <= 0 || t < duration)) {
+      try {
+        player.current.currentTime = t
+      } catch {
+        return
+      }
+    }
+    resumed.current = true
+  }
+  function remember() {
+    if (player.current && resumed.current) resumeAt.current = player.current.currentTime
+    resumed.current = false
+    setError('')
+  }
+  const textQuery = useQuery({
+    queryKey: ['text-preview', file?.id, src],
+    enabled: !!file && text && !!src,
+    queryFn: async () => {
+      const response = await fetch(
+        proxy ? `/api/v1/files/${file!.id}/content?proxy=1&text=1&account=${encodeURIComponent(account)}` : src,
+      )
+      if (!response.ok) throw new Error(`预览失败（HTTP ${response.status}），可切换服务器中转或下载查看。`)
+      const length = Number(response.headers.get('Content-Length'))
+      if (length > 1048576) throw new Error('文本预览限 1 MB，请下载查看。')
+      const reader = response.body?.getReader()
+      if (!reader) return ''
+      const decoder = new TextDecoder()
+      let count = 0,
+        value = ''
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        count += chunk.value.length
+        if (count > 1048576) {
+          await reader.cancel()
+          throw new Error('文本预览限 1 MB，请下载查看。')
+        }
+        value += decoder.decode(chunk.value, { stream: true })
+      }
+      return value + decoder.decode()
+    },
+    retry: false,
+  })
+  function refresh() {
+    remember()
+    setGeneration((n) => n + 1)
+  }
+  function switchDelivery() {
+    remember()
+    setRoute(!proxy)
+  }
+  function playbackError() {
+    if (refreshes.current < 1) {
+      refreshes.current++
+      refresh()
+    } else setError('暂时无法播放此资源。可以切换服务器中转，或下载后使用本地播放器打开。')
+  }
+  function close() {
+    playback.pause()
+    onClose()
+  }
+  return (
+    <Modal open={!!file} onClose={close} title={file?.name || '预览'} wide className="media-modal">
+      <div className="media-toolbar">
+        <div className="delivery-toggle">
+          <button className={!proxy ? 'active' : ''} onClick={() => proxy && switchDelivery()}>
+            <Wifi size={14} />
+            浏览器直连
+          </button>
+          <button className={proxy ? 'active' : ''} onClick={() => !proxy && switchDelivery()}>
+            <Server size={14} />
+            服务器中转
+          </button>
+        </div>
+        <div className="media-tools">
+          {file && type === 'video' && (
+            <button
+              className="button secondary potplayer-button"
+              disabled={!!potplayer.busy || !canPlayExternally(file)}
+              onClick={() =>
+                void potplayer.play(file, current?.id || '', () => {
+                  player.current?.pause()
+                })
+              }
+              title="在本机 PotPlayer 中直连播放"
+            >
+              {potplayer.busy ? <LoaderCircle size={16} className="spin" /> : <MonitorPlay size={16} />}
+              <span>{potplayer.busy ? '正在获取地址…' : '使用 PotPlayer 播放'}</span>
+            </button>
+          )}
+          {q.data && q.data.options.length > 1 && (
+            <select
+              aria-label="播放清晰度"
+              value={current?.id || ''}
+              onChange={(e) => {
+                remember()
+                setQuality(e.target.value)
+              }}
+            >
+              {q.data.options.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {type === 'image' && (
+            <>
+              <IconButton label="缩小" onClick={() => setZoom(Math.max(0.25, zoom - 0.25))}>
+                <ZoomOut size={17} />
+              </IconButton>
+              <span>{Math.round(zoom * 100)}%</span>
+              <IconButton label="放大" onClick={() => setZoom(Math.min(4, zoom + 0.25))}>
+                <ZoomIn size={17} />
+              </IconButton>
+            </>
+          )}
+          <IconButton label="刷新播放地址" onClick={refresh} disabled={q.isFetching}>
+            <RefreshCw size={16} />
+          </IconButton>
+          {file && (
+            <a
+              className="icon-button"
+              aria-label="下载文件"
+              href={`/api/v1/files/${file.id}/content?download=1&proxy=${proxy ? '1' : '0'}&account=${encodeURIComponent(account)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <ArrowDownToLine size={18} />
+            </a>
+          )}
+        </div>
+      </div>
+      <div className={`media-stage ${type} ${pdf ? 'pdf' : ''}`}>
+        {q.isLoading ? (
+          <Loading />
+        ) : q.error ? (
+          <ErrorState error={q.error} retry={refresh} />
+        ) : !src ? (
+          <EmptyState icon={FileText} title="这个文件暂时没有可用预览" description="可以尝试刷新链接，或先恢复资源。" />
+        ) : type === 'video' || type === 'audio' ? (
+          <>
+            <MediaPlayer
+              ref={player}
+              src={source}
+              load="eager"
+              preload="metadata"
+              onProviderChange={(provider) => {
+                if (isHLSProvider(provider)) provider.library = () => import('hls.js')
+              }}
+              title={file?.name}
+              playsInline
+              onPlaying={playback.playing}
+              onPause={playback.pause}
+              onEnded={playback.ended}
+              onLoadedMetadata={resume}
+              onCanPlay={resume}
+              onTimeUpdate={(detail) => playback.tick(detail.currentTime)}
+              onError={playbackError}
+            >
+              <MediaProvider />
+              {type === 'audio' ? (
+                <DefaultAudioLayout icons={defaultLayoutIcons} />
+              ) : (
+                <DefaultVideoLayout icons={defaultLayoutIcons} />
+              )}
+            </MediaPlayer>
+            {error && (
+              <div className="player-error" role="alert">
+                <AlertCircle size={20} />
+                <p>{error}</p>
+                <button className="button secondary" onClick={switchDelivery}>
+                  切换传输方式
+                </button>
+              </div>
+            )}
+          </>
+        ) : type === 'image' ? (
+          <img
+            src={src}
+            alt={file?.name}
+            style={{ transform: `scale(${zoom})` }}
+            onError={() => setError('图片加载失败，可切换中转后重试。')}
+          />
+        ) : pdf ? (
+          <iframe title={file?.name || 'PDF 预览'} src={src} />
+        ) : text ? (
+          textQuery.isLoading ? (
+            <Loading />
+          ) : textQuery.error ? (
+            <ErrorState error={textQuery.error} retry={() => textQuery.refetch()} />
+          ) : (
+            <pre className="text-preview">{textQuery.data}</pre>
+          )
+        ) : (
+          <EmptyState icon={FileText} title="下载后，继续探索" description="这个格式暂不支持在线预览，请使用本地应用打开。">
+            <a
+              className="button primary"
+              href={`/api/v1/files/${file?.id}/content?download=1&proxy=${proxy ? '1' : '0'}&account=${encodeURIComponent(account)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <ArrowDownToLine size={17} />
+              下载文件
+            </a>
+          </EmptyState>
+        )}
+        {error && type === 'image' && <div className="player-error">{error}</div>}
+      </div>
+      <div className="media-footer">
+        <span>
+          {file && bytes(file.size)}
+          <i />
+          {file?.mime || file?.name.split('.').at(-1)?.toUpperCase()}
+        </span>
+        {next && (
+          <button
+            type="button"
+            className="cinema-next"
+            title={next.name}
+            onClick={() => {
+              playback.pause()
+              next.open()
+            }}
+          >
+            下一集 <ArrowRight size={14} />
+          </button>
+        )}
+        <span>{proxy ? '文件流量经过你的服务器' : '文件流量直接来自 PikPak'}</span>
+      </div>
+    </Modal>
+  )
 }

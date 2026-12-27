@@ -514,6 +514,7 @@ func (a *App) accountUpdate(w http.ResponseWriter, r *http.Request) error {
 	}
 	if e == nil {
 		delete(a.clients, id)
+		a.playback.clear()
 	}
 	a.clientsMu.Unlock()
 	if e != nil {
@@ -561,6 +562,7 @@ func (a *App) accountActivate(w http.ResponseWriter, r *http.Request) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	a.playback.clear()
 	a.Store.Event("account_switched", id)
 	a.notify()
 	writeJSON(w, 202, map[string]any{"job": j, "active_id": id})
@@ -641,6 +643,26 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 	}
 	if q.Get("kind") == "folder" {
 		where += ` AND n.kind='folder'`
+		// A picker filter is limited to this directory, including all its
+		// pages. The library's normal search also traverses descendants.
+		if filter := strings.TrimSpace(q.Get("folder_name")); filter != "" {
+			where += ` AND instr(lower(n.name),lower(?))>0`
+			args = append(args, filter)
+		}
+		if q.Get("picker") == "1" {
+			if active, err := localNodeActive(tx, parent); err != nil {
+				return err
+			} else if !active {
+				return fail(409, "该目录已失效，请重新选择")
+			}
+			var kind string
+			if err := tx.QueryRow(`SELECT kind FROM nodes WHERE id=?`, parent).Scan(&kind); err != nil {
+				return err
+			}
+			if kind != "folder" {
+				return fail(409, "请选择文件夹")
+			}
+		}
 	}
 	order := `n.kind DESC,n.name COLLATE NOCASE ASC,n.id`
 	sortCol := map[string]string{"name": "n.name COLLATE NOCASE", "size": "n.size", "modified": "n.modified", "created": "n.created"}[q.Get("sort")]
@@ -1626,35 +1648,6 @@ func (a *App) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Stable, root-scoped media entry points never accept an arbitrary upstream URL.
-func (a *App) remoteFile(ctx context.Context, id string) (Node, pikpak.File, error) {
-	account := a.active()
-	n, e := a.Store.Node(id, account)
-	if e != nil {
-		return n, pikpak.File{}, e
-	}
-	if n.Trashed || n.Kind == "folder" {
-		return n, pikpak.File{}, fail(404, "File is not available")
-	}
-	if n.RemoteID == "" {
-		return n, pikpak.File{}, fail(409, "Restore this file to the active account first")
-	}
-	if !a.accountJobAllowed(account, "scan") {
-		return n, pikpak.File{}, a.accountFailure(account)
-	}
-	c, e := a.client(account)
-	if e != nil {
-		return n, pikpak.File{}, e
-	}
-	f, e := c.Get(ctx, n.RemoteID)
-	if e != nil {
-		return n, f, e
-	}
-	if f.Trashed || !compatible(n, f) {
-		return n, f, fail(409, "The remote file is missing or has changed")
-	}
-	return n, f, nil
-}
 func mediaURL(f pikpak.File, id string) string {
 	if id != "" {
 		for _, m := range f.Medias {
@@ -1678,14 +1671,34 @@ func mediaURL(f pikpak.File, id string) string {
 	return ""
 }
 func (a *App) media(w http.ResponseWriter, r *http.Request) error {
-	n, f, e := a.remoteFile(r.Context(), r.PathValue("id"))
+	w.Header().Set("Cache-Control", "private, no-store")
+	account := a.active()
+	q := r.URL.Query()
+	if expected := q.Get("account"); expected != "" && expected != account {
+		return fail(409, "账号已切换，请刷新后重试")
+	}
+	n, f, e := a.playbackFile(r.Context(), account, r.PathValue("id"), q.Get("refresh") == "1")
 	if e != nil {
 		return e
 	}
+	if q.Get("prepare") == "1" {
+		// The browser can prepare a connection without receiving a signed URL
+		// or marking a selection as a view.
+		origin := ""
+		if a.Store.Get("proxy_default") != "true" {
+			if raw := mediaURL(f, ""); safeMediaURL(raw) == nil {
+				if u, err := url.Parse(raw); err == nil {
+					origin = "https://" + u.Host
+				}
+			}
+		}
+		writeJSON(w, 200, map[string]string{"origin": origin})
+		return nil
+	}
 	_, _ = a.Store.DB.Exec(`UPDATE nodes SET opened=? WHERE id=?`, now(), n.ID)
-	options := []map[string]string{}
+	options := []map[string]any{}
 	if u := mediaURL(f, ""); u != "" {
-		options = append(options, map[string]string{"id": "", "label": "原始文件", "url": u})
+		options = append(options, map[string]any{"id": "", "label": "原始文件", "url": u})
 	}
 	for _, m := range f.Medias {
 		if m.Link.URL != "" {
@@ -1693,7 +1706,7 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) error {
 			if label == "" {
 				label = m.Name
 			}
-			options = append(options, map[string]string{"id": m.ID, "label": label, "url": m.Link.URL})
+			options = append(options, map[string]any{"id": m.ID, "label": label, "url": m.Link.URL, "original": m.Original})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"file": n, "options": options, "proxy_default": a.Store.Get("proxy_default") == "true"})

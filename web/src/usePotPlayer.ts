@@ -1,3 +1,4 @@
+import {mediaEndpoint} from './usePlaybackPreparation'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api, fileType } from './api'
@@ -27,7 +28,7 @@ function launch(href:string) {
   link.remove()
 }
 
-export function usePotPlayer(scope:string|undefined) {
+export function usePotPlayer(scope:string|undefined,account:string) {
   const recordPlayed=usePlaybackHistory()
   const [busy,setBusy]=useState<string|null>(null)
   const request=useRef<symbol|null>(null)
@@ -39,7 +40,7 @@ export function usePotPlayer(scope:string|undefined) {
       if(notice.current!==null)toast.dismiss(notice.current)
       notice.current=null
     }
-  },[scope])
+  },[scope,account])
 
   async function play(file:FileNode,quality='',onLaunch?:()=>void) {
     if(request.current)return
@@ -51,7 +52,7 @@ export function usePotPlayer(scope:string|undefined) {
     const id=toast.loading('正在获取 PotPlayer 播放地址…')
     notice.current=id
     try {
-      const data=await api<MediaData>(`/files/${encodeURIComponent(file.id)}/media`)
+      const data=await api<MediaData>(mediaEndpoint(file.id,account))
       if(request.current!==ticket)return
       if(data.file.id!==file.id)throw new Error('视频信息已变化，请刷新后重试')
       const option=data.options.find(o=>o.id===quality)||(quality===''?data.options[0]:undefined)

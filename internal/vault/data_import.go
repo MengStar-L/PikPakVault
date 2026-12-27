@@ -361,6 +361,7 @@ func (a *App) importBackupCommit(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.clientsMu.Lock()
 	a.clients = map[string]*pikpak.Client{}
+	a.playback.clear()
 	a.clientsMu.Unlock()
 	_ = os.Remove(filepath.Join(dir, "backup.zip"))
 	a.Store.Event("data_import", map[string]string{"backup": filepath.Base(backup)})

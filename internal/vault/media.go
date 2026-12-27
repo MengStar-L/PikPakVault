@@ -151,6 +151,9 @@ func (a *App) playlist(raw, base, node, account string, depth int) (string, erro
 func (a *App) content(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	account := a.active()
+	if expected := r.URL.Query().Get("account"); expected != "" && expected != account {
+		return fail(409, "账号已切换，请刷新后重试")
+	}
 	n, e := a.Store.Node(id, account)
 	if e != nil {
 		return e
@@ -168,7 +171,7 @@ func (a *App) content(w http.ResponseWriter, r *http.Request) error {
 		raw = part.URL
 		depth = part.Depth
 	} else {
-		_, f, e := a.remoteFile(r.Context(), id)
+		_, f, e := a.playbackFile(r.Context(), account, id, false)
 		if e != nil {
 			return e
 		}
@@ -190,10 +193,9 @@ func (a *App) content(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
-	defer res.Body.Close()
-	if (res.StatusCode == 401 || res.StatusCode == 403) && r.URL.Query().Get("part") == "" {
+	if (res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 404 || res.StatusCode == 410) && r.URL.Query().Get("part") == "" {
 		res.Body.Close()
-		_, f, e := a.remoteFile(r.Context(), id)
+		_, f, e := a.playbackFile(r.Context(), account, id, true)
 		if e != nil {
 			return e
 		}
@@ -202,8 +204,8 @@ func (a *App) content(w http.ResponseWriter, r *http.Request) error {
 		if e != nil {
 			return e
 		}
-		defer res.Body.Close()
 	}
+	defer res.Body.Close()
 	if res.StatusCode != 200 && res.StatusCode != 206 && res.StatusCode != 416 {
 		return fail(502, fmt.Sprintf("PikPak media endpoint returned HTTP %d", res.StatusCode))
 	}
@@ -305,15 +307,21 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	}
 	// Existing links usually remain valid for many requests. Refresh metadata
 	// only when absent or when the CDN reports an expired/missing link.
-	refresh := func() (string, error) {
-		if !a.accountJobAllowed(account, "scan") {
-			return "", a.accountFailure(account)
+	refresh := func(rawExpired bool) (string, error) {
+		// Prevent a grid of missing thumbnails from queuing dozens of Get
+		// calls on the same rate-limited client ahead of a playback request.
+		if a.previewGate != nil {
+			select {
+			case a.previewGate <- struct{}{}:
+				defer func() { <-a.previewGate }()
+			case <-r.Context().Done():
+				return "", r.Context().Err()
+			}
 		}
-		c, err := a.client(account)
-		if err != nil {
-			return "", err
+		if account != a.active() {
+			return "", fail(409, "账号已切换")
 		}
-		f, err := c.Get(r.Context(), n.RemoteID)
+		_, f, err := a.playbackFile(r.Context(), account, n.ID, rawExpired)
 		if err != nil {
 			return "", err
 		}
@@ -326,7 +334,7 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	raw := n.Thumbnail
 	fresh := false
 	if raw == "" {
-		raw, e = refresh()
+		raw, e = refresh(false)
 		if e != nil {
 			return e
 		}
@@ -342,7 +350,7 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !fresh && (res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 404 || res.StatusCode == 410) {
 		res.Body.Close()
-		raw, e = refresh()
+		raw, e = refresh(true)
 		if e != nil {
 			return e
 		}

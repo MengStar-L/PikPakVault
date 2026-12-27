@@ -1,3 +1,5 @@
+import { FolderField } from './FolderPicker'
+import { usePlaybackPreparation } from './usePlaybackPreparation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -30,7 +32,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, bytes, dateTime } from './api'
-import { Confirm, EmptyState, ErrorState, FolderPicker, IconButton, Loading, Modal } from './components'
+import { Confirm, EmptyState, ErrorState, IconButton, Loading, Modal } from './components'
 import { MediaViewer, RecoveryDialog } from './dialogs'
 import { TaskDetail } from './TaskDetail'
 import {
@@ -107,7 +109,7 @@ function Progress({ video }: { video: Video }) {
 }
 
 function FolderEditor({ initial, close, done }: { initial: Collection; close: () => void; done: () => void }) {
-  const [id, setID] = useState(initial.id || 'root')
+  const [id, setID] = useState(initial.id)
   const [kind, setKind] = useState(initial.kind)
   const [online, setOnline] = useState(initial.online)
   const [busy, setBusy] = useState(false)
@@ -129,7 +131,11 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
   return (
     <Modal open title={editing ? '目录设置' : '添加影视文件夹'} onClose={close}>
       <div className="modal-body cinema-editor">
-        {editing ? <strong>{initial.path}</strong> : <FolderPicker readOnly value={id} onChange={setID} />}
+        {editing ? (
+          <strong>{initial.path}</strong>
+        ) : (
+          <FolderField label="影视目录" readOnly value={id} onChange={setID} disabled={busy} />
+        )}
         <div className="cinema-kind">
           {(Object.keys(kinds) as Collection['kind'][]).map((k) => (
             <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
@@ -153,8 +159,8 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
         <button className="button secondary" onClick={close}>
           取消
         </button>
-        <button className="button primary" disabled={busy} onClick={save}>
-          {editing ? '保存设置' : '添加当前目录'}
+        <button className="button primary" disabled={busy || !id} onClick={save}>
+          {editing ? '保存设置' : '添加到影视库'}
         </button>
       </div>
     </Modal>
@@ -270,6 +276,7 @@ function Detail({
   const [choice, setChoice] = useState(initialID)
   const v = show.videos.find((x) => x.id === choice) || show.current
   const [busy, setBusy] = useState(false)
+  usePlaybackPreparation(v, account)
   const seasons = [...new Set(show.videos.map((x) => x.season))]
   async function history(action: 'reset' | 'watched') {
     try {
@@ -838,7 +845,8 @@ export default function CinemaPage({ account }: { account: string }) {
       )}
       {player && (
         <MediaViewer
-          key={player.id}
+          key={account + ':' + player.id}
+          account={account}
           file={player}
           onClose={() => setPlayer(null)}
           next={

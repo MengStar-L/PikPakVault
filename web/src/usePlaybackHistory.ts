@@ -22,7 +22,7 @@ export function usePlaybackHistory() {
             ? { ...data, pages: data.pages.map(page => ({ ...page, files: page.files.map(update) })) }
             : { ...data, files: data.files.map(update) }
         })
-        client.setQueryData<MediaData>(['media', id], data => data && { ...data, file: update(data.file) })
+        client.setQueriesData<MediaData>({queryKey:['media', id]}, data => data && { ...data, file: update(data.file) })
         client.setQueryData<{ file: FileNode }>(['detail', id], data => data && { ...data, file: update(data.file) })
         // Refetch lists which may have been in flight when playback started.
         void client.invalidateQueries({ queryKey: ['files'] })

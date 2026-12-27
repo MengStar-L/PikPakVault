@@ -1,3 +1,5 @@
+import { FolderDialog } from './FolderPicker'
+import { usePlaybackPreparation } from './usePlaybackPreparation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
@@ -41,7 +43,7 @@ import {
 } from 'lucide-react'
 import { api, bytes, date, dateTime, fileType, stateLabels } from './api'
 import type { FileNode, FilesResult } from './api'
-import { Confirm, EmptyState, ErrorState, FileIcon, FolderPicker, IconButton, Loading, Modal, Status } from './components'
+import { Confirm, EmptyState, ErrorState, FileIcon, IconButton, Loading, Modal, Status } from './components'
 import { TaskDetail } from './TaskDetail'
 import { TransferCard } from './TransferCard'
 import { canPlayExternally, usePotPlayer } from './usePotPlayer'
@@ -109,8 +111,6 @@ export default function FileBrowser({
   const [name, setName] = useState('')
   const [create, setCreate] = useState(false)
   const [move, setMove] = useState<string[] | null>(null)
-  const [destination, setDestination] = useState('root')
-  const [folderEditing, setFolderEditing] = useState(false)
   const [deleting, setDeleting] = useState<string[] | null>(null)
   const [purging, setPurging] = useState<string[] | null>(null)
   const [recover, setRecover] = useState<string[] | null>(null)
@@ -147,7 +147,7 @@ export default function FileBrowser({
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
-  const potplayer = usePotPlayer(`${view}:${parent}`)
+  const potplayer = usePotPlayer(`${view}:${parent}`, account)
   useEffect(() => {
     const timer = setTimeout(() => setTerm(search), 220)
     return () => clearTimeout(timer)
@@ -207,6 +207,7 @@ export default function FileBrowser({
     () => (selected.length ? pool.filter((file) => selectedIDs.has(file.id)) : selectable),
     [selected, selectedIDs, selectable, pool],
   )
+  usePlaybackPreparation(!preview && !move && !snapshot && selected.length === 1 ? scope[0] : undefined, account)
   const scopeFiles = useMemo(() => scope.filter((file) => file.kind !== 'folder'), [scope])
   const scopeBytes = useMemo(() => scopeFiles.reduce((sum, file) => sum + file.size, 0), [scopeFiles])
   const total = query.data?.pages[0]?.total || 0
@@ -460,8 +461,8 @@ export default function FileBrowser({
       if (Array.isArray(ids) && ids.length) action('move', ids, { parent_id: target })
     } catch {}
   }
-  function addToCinema(file:FileNode){
-    navigate('/cinema?add='+encodeURIComponent(file.id))
+  function addToCinema(file: FileNode) {
+    navigate('/cinema?add=' + encodeURIComponent(file.id))
   }
   function menuItems(file: FileNode) {
     const ids = selectedIDs.has(file.id) ? selected : [file.id]
@@ -484,7 +485,12 @@ export default function FileBrowser({
               <Play size={16} />
               {file.kind === 'folder' ? '打开文件夹' : '打开预览'}
             </ContextMenu.Item>
-            {file.kind==='folder'&&<ContextMenu.Item onSelect={()=>addToCinema(file)}><Clapperboard size={16}/>添加到影视库</ContextMenu.Item>}
+            {file.kind === 'folder' && (
+              <ContextMenu.Item onSelect={() => addToCinema(file)}>
+                <Clapperboard size={16} />
+                添加到影视库
+              </ContextMenu.Item>
+            )}
             {fileType(file) === 'video' && (
               <ContextMenu.Item
                 disabled={!canPlayExternally(file) || !!potplayer.busy}
@@ -510,7 +516,6 @@ export default function FileBrowser({
             <ContextMenu.Item
               onSelect={() => {
                 setMove(ids)
-                setDestination('root')
               }}
             >
               <FolderInput size={16} />
@@ -680,7 +685,6 @@ export default function FileBrowser({
                     label="移动所选"
                     onClick={() => {
                       setMove(selected)
-                      setDestination('root')
                     }}
                   >
                     <FolderInput size={17} />
@@ -1032,7 +1036,12 @@ export default function FileBrowser({
                                                 使用 PotPlayer 播放
                                               </Dropdown.Item>
                                             )}
-                                            {file.kind==='folder'&&<Dropdown.Item onSelect={()=>addToCinema(file)}><Clapperboard size={15}/>添加到影视库</Dropdown.Item>}
+                                            {file.kind === 'folder' && (
+                                              <Dropdown.Item onSelect={() => addToCinema(file)}>
+                                                <Clapperboard size={15} />
+                                                添加到影视库
+                                              </Dropdown.Item>
+                                            )}
                                             <Dropdown.Item onSelect={() => setDetail(file)}>
                                               <Info size={15} />
                                               详情与来源
@@ -1055,7 +1064,6 @@ export default function FileBrowser({
                                             <Dropdown.Item
                                               onSelect={() => {
                                                 setMove([file.id])
-                                                setDestination('root')
                                               }}
                                             >
                                               <FolderInput size={15} />
@@ -1187,30 +1195,17 @@ export default function FileBrowser({
           </div>
         </form>
       </Modal>
-      <Modal open={!!move} onClose={() => setMove(null)} title="移动到文件夹" subtitle={label}>
-        <div className="modal-body">
-          <FolderPicker
-            value={destination}
-            onBusyChange={setFolderEditing}
-            onChange={(id) => setDestination(id)}
-            exclude={move || []}
-          />
-        </div>
-        <div className="modal-actions">
-          <button className="button secondary" onClick={() => setMove(null)}>
-            取消
-          </button>
-          <button
-            className="button primary"
-            disabled={busy || folderEditing}
-            onClick={async () => {
-              if (move && !folderEditing && (await action('move', move, { parent_id: destination }))) setMove(null)
-            }}
-          >
-            移动到这里
-          </button>
-        </div>
-      </Modal>
+      {move && (
+        <FolderDialog
+          initial="root"
+          exclude={move}
+          title="移动到文件夹"
+          subtitle={move.length === 1 ? pool.find((file) => file.id === move[0])?.name : `已选 ${move.length} 项`}
+          label="移动到这里"
+          close={() => setMove(null)}
+          confirm={(target) => action('move', move, { parent_id: target.id })}
+        />
+      )}
       <Confirm
         open={!!deleting}
         onClose={() => setDeleting(null)}
@@ -1267,7 +1262,9 @@ export default function FileBrowser({
       )}
       <TaskDetail jobID={transferJob} onClose={() => setTransferJob(null)} />
       <DetailDrawer file={detail} onClose={() => setDetail(null)} />
-      <MediaViewer file={preview} onClose={() => setPreview(null)} />
+      {preview && (
+        <MediaViewer key={account + ':' + preview.id} account={account} file={preview} onClose={() => setPreview(null)} />
+      )}
       <RecoveryDialog ids={recover} onClose={() => setRecover(null)} />
     </div>
   )

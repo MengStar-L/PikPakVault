@@ -26,6 +26,8 @@ type App struct {
 	MediaHTTP     *http.Client
 	catalog       catalogSearch
 	thumbs        thumbnailCache
+	playback      playbackLinks
+	previewGate   chan struct{}
 	TelDriveHTTP  *http.Client
 	RSSHTTP       *http.Client
 	gate          sync.RWMutex
@@ -40,7 +42,7 @@ type App struct {
 }
 
 func NewApp(s *Store) *App {
-	return &App{Store: s, clients: map[string]*pikpak.Client{}, wake: make(chan struct{}, 1)}
+	return &App{Store: s, MediaHTTP: mediaClient(), previewGate: make(chan struct{}, 1), clients: map[string]*pikpak.Client{}, wake: make(chan struct{}, 1)}
 }
 func (a *App) notify() {
 	select {

@@ -256,6 +256,7 @@ func (a *App) accountVerificationComplete(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	delete(a.clients, ac.ID)
+	a.playback.clear()
 	a.Store.Event("account", ac.ID)
 	if prepareRoot {
 		a.notify()

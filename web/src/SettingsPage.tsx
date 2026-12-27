@@ -1,3 +1,4 @@
+import { playbackQualities, readPlaybackQuality, setPlaybackQuality } from './playbackQuality'
 import { applyScale, readScale, scales } from './scale'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -85,6 +86,7 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
     scroller.current?.scrollTo({ top: 0, behavior: 'instant' })
   }, [section.key])
   const general = section.key === 'general'
+  const [quality, setQuality] = useState(readPlaybackQuality)
   const [scale, setScale] = useState(readScale)
   const client = useQueryClient()
   const [saving, setSaving] = useState(false)
@@ -278,6 +280,27 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
                       >
                         <span />
                       </button>
+                    </div>
+                    <div className="pref-row">
+                      <label htmlFor="playback-quality">
+                        <span className="pref-icon"><Film size={18} /></span>
+                        网页起播画质 · 本机
+                      </label>
+                      <select
+                        id="playback-quality"
+                        value={quality}
+                        onChange={(e) => {
+                          try {
+                            setQuality(setPlaybackQuality(e.target.value))
+                          } catch {
+                            toast.error('当前浏览器无法保存画质偏好')
+                          }
+                        }}
+                      >
+                        {playbackQualities.map(({ value, label }) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
                     </div>
                     <div className="pref-row">
                       <span id="route-label">

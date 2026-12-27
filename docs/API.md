@@ -45,8 +45,8 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | GET/PATCH `/settings` | `{update_auto?,scan_minutes?,proxy_default?,folder_previews?,root_path?,current_password?,new_password?}`。PATCH 只更新提交的字段。`0` 关闭定期检查，`false` 关闭对应开关。修改密码须同时提交当前密码和新密码。 |
 | GET `/export` | 来源与目录 JSON 下载，不含密码、令牌、提取码 |
 | POST `/backup` | 下载包含数据库与主密钥的 ZIP 快照 |
-| GET `/files/{id}/media` | 新鲜的原文件/媒体选项及播放进度 |
-| GET/HEAD `/files/{id}/content` | 默认重定向到 PikPak；`proxy=1` 开启中转，支持 `media`, `download=1`, `text=1` |
+| GET `/files/{id}/media` | 原文件、媒体选项及最新播放进度。地址在服务端内存中按账号和文件复用，最长 90 秒。`prepare=1` 仅返回预连接用的 `origin`，不会更新最近打开记录。`refresh=1` 强制刷新地址。`account` 不匹配时返回 409 |
+| GET/HEAD `/files/{id}/content` | 默认按设置直连或中转。`proxy=1` 开启中转，支持 `media`、`download=1`、`text=1`。`account` 不匹配时返回 409 |
 | GET `/files/{id}/thumbnail` | 鉴权后读取当前资源缩略图 |
 | GET `/events` | SSE 更新通知，2 秒检查一次 |
 | GET `/healthz` | 无需登录，数据库健康检查与版本 |
@@ -54,6 +54,8 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 `view` 支持 files、favorites、recent、video、audio、image、documents、trash、missing、folders。文件记录使用稳定本地 ID，不接受云端路径作为服务器文件路径。
 
 导入后前端保留当前页面。`files` 在目标目录及匹配的搜索/分类中优先列出当前账号的未完成导入，计入分页和 total。传输项目带 `transfer: {job_id,state,progress,message}`；尚未核验登记的条目使用临时显示 ID 和 `state=transferring`，不能用于文件操作。没有元信息时先显示来源名称，随后使用现有上游响应更新真实文件/文件夹名称。失败、暂停仍保留状态；取消移除占位，完成后仅保留正式文件。已经登记但任务尚未完成的节点也携带 transfer。`transferring` 为当前账号未完成导入任务数，用于 SSE 之外的本地状态刷新；显示过程不额外请求 PikPak。
+
+文件夹选择器使用 `GET /files?kind=folder&picker=1&transfers=0&parent=root`。可选的 `folder_name` 仅在当前目录的直接子文件夹中过滤，先过滤再分页。父目录不存在、已删除或不是文件夹时返回 409。
 
 资源库列表中的文件夹返回 `child_count`，统计未移入回收站的直接子项，包括文件和子目录。计数只查询本地记录，空目录返回 0。回收站、传输占位项和 `transfers=0` 的目录选择器省略计数。
 

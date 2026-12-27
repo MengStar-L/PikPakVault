@@ -1,3 +1,5 @@
+import {FolderField,FolderDialog} from './FolderPicker'
+import type {Crumb} from './folderChoice'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -6,12 +8,10 @@ import { ArrowRight, Check, ChevronRight, CloudUpload, Folder, FolderSearch, Key
 import { toast } from 'sonner'
 import { api, bytes } from './api'
 import type { Account, Job } from './api'
-import { Confirm, EmptyState, ErrorState, FolderPicker, Loading, Modal, Status } from './components'
+import { Confirm, EmptyState, ErrorState, Loading, Modal, Status } from './components'
 import './teldrive.css'
 
 type Monitor = {repair:string; id:string; name:string; base_url:string; folder_id:string; folder_path:string; parent_id:string; target_path:string; auto_minutes:number; last_run:number; last_job:Job|null }
-type RemoteFile = { id:string; name:string; type:string; size:number }
-type RemotePage = { items:RemoteFile[]; meta:{ count:number; currentPage:number; totalPages:number } }
 const intervals = [0,5,15,30,60,180,360,1440]
 const intervalLabel = (value:number) => value === 0 ? '仅手动同步' : value < 60 ? `每 ${value} 分钟` : `每 ${value / 60} 小时`
 
@@ -63,49 +63,33 @@ function MonitorDialog({monitor,onClose}:{monitor:Monitor|null;onClose:()=>void}
   const [token,setToken]=useState('')
   const [repair,setRepair]=useState(monitor?.repair||'follow')
   const [minutes,setMinutes]=useState(monitor?.auto_minutes||0)
-  const [source,setSource]=useState<{id:string;path:string}|null>(monitor?{id:monitor.folder_id,path:monitor.folder_path}:null)
+  const [source,setSource]=useState<{id:string;path:string;trail?:Crumb[]}|null>(monitor?{id:monitor.folder_id,path:monitor.folder_path}:null)
   const [target,setTarget]=useState(monitor?.parent_id||'root')
-  const [targetName,setTargetName]=useState(monitor?.target_path||'我的文件')
-  const [targetOpen,setTargetOpen]=useState(false)
-  const [folderEditing,setFolderEditing]=useState(false)
-  const [trail,setTrail]=useState<{id:string;name:string}[]>([])
-  const [listing,setListing]=useState<RemotePage|null>(null)
-  const [browsing,setBrowsing]=useState(false)
+  const [sourceOpen,setSourceOpen]=useState(false)
   const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
-  async function browse(next=trail,page=1) {
-    setBrowsing(true);setError('')
-    try { const result=await api<RemotePage>('/teldrive/browse',{id:monitor?.id||'',base_url:base,token,folder_id:next.at(-1)?.id||'',page});setListing(result);setTrail(next) }
-    catch(e) {setError((e as Error).message);setListing(null)} finally {setBrowsing(false)}
-  }
   async function save() {
-    if(!source||folderEditing||saving)return
+    if(!source||saving)return
     setSaving(true);setError('')
     try { await api(monitor?`/teldrive/${monitor.id}`:'/teldrive',{name,base_url:base,token,folder_id:source.id,folder_path:source.path,parent_id:target,repair,auto_minutes:minutes},monitor?'PATCH':'POST');client.invalidateQueries({queryKey:['teldrive']});toast.success(minutes?'监控已保存，定时同步已开启':'监控已保存，可随时手动同步');onClose() }
     catch(e) {setError((e as Error).message)} finally {setSaving(false)}
   }
-  const currentPath='/'+trail.map(t=>t.name).join('/')
   return <Modal open onClose={onClose} title={monitor?'配置 TelDrive 监控':'连接 TelDrive 文件夹'} subtitle="指定来源、保存位置与同步方式。" wide>
     <div className="modal-body td-editor">
       <label>监控名称<input value={name} onChange={e=>setName(e.target.value)} maxLength={200} placeholder="例如：Telegram 电影收藏"/></label>
-      <label>TelDrive 站点地址<input type="url" value={base} disabled={!!monitor} onChange={e=>{setBase(e.target.value);setSource(null);setListing(null);setTrail([])}} placeholder="https://teldrive.example.com"/></label>
-      <label><span><KeyRound size={14}/> TelDrive access_token</span><input type="password" autoComplete="new-password" value={token} onChange={e=>{setToken(e.target.value);setListing(null);if(!monitor)setSource(null)}} placeholder={monitor?'留空保留现有认证信息':'填写已登录 TelDrive 的 access_token 值'}/><small>在 TelDrive 浏览器开发者工具 → 应用 / 存储 → Cookie 中查看 access_token。认证过期时在这里更新。</small></label>
-      {!monitor&&<button className="button secondary td-browse-button" disabled={browsing||!base.trim()||!token.trim()} onClick={()=>browse([],1)}>{browsing?<LoaderCircle className="spin" size={16}/>:<FolderSearch size={16}/>}连接并选择文件夹</button>}
-      {listing&&!monitor&&<div className="td-picker" aria-busy={browsing}>
-        <div className="td-crumb"><button disabled={browsing} onClick={()=>browse([],1)}>TelDrive</button>{trail.map((t,i)=><span key={t.id}><ChevronRight size={13}/><button disabled={browsing} onClick={()=>browse(trail.slice(0,i+1),1)}>{t.name}</button></span>)}</div>
-        <button className="td-select-current" disabled={browsing} onClick={()=>setSource({id:trail.at(-1)?.id||'',path:currentPath})}><Folder size={18}/>选择当前文件夹{source?.id===(trail.at(-1)?.id||'')&&<Check size={17}/>}</button>
-        <div className="td-picker-rows">{listing.items.map(f=>f.type==='folder'?<button key={f.id} disabled={browsing} onClick={()=>browse([...trail,{id:f.id,name:f.name}])}><Folder size={18}/><span>{f.name}</span><ChevronRight size={16}/></button>:<div key={f.id}><span>{f.name}</span><small>{bytes(f.size)}</small></div>)}{!listing.items.length&&<p className="muted">这是一个空文件夹，新增的文件也可以被同步。</p>}</div>
-        {listing.meta.totalPages>1&&<div className="pagination"><button disabled={browsing||listing.meta.currentPage<=1} onClick={()=>browse(trail,listing.meta.currentPage-1)}>上一页</button><span>{listing.meta.currentPage} / {listing.meta.totalPages}</span><button disabled={browsing||listing.meta.currentPage>=listing.meta.totalPages} onClick={()=>browse(trail,listing.meta.currentPage+1)}>下一页</button></div>}
-      </div>}
+      <label>TelDrive 站点地址<input type="url" value={base} disabled={!!monitor} onChange={e=>{setBase(e.target.value);setSource(null);setSourceOpen(false)}} placeholder="https://teldrive.example.com"/></label>
+      <label><span><KeyRound size={14}/> TelDrive access_token</span><input type="password" autoComplete="new-password" value={token} onChange={e=>{setToken(e.target.value);setSourceOpen(false);if(!monitor)setSource(null)}} placeholder={monitor?'留空保留现有认证信息':'填写已登录 TelDrive 的 access_token 值'}/><small>在 TelDrive 浏览器开发者工具 → 应用 / 存储 → Cookie 中查看 access_token。认证过期时在这里更新。</small></label>
+      {!monitor&&<button type="button" className="button secondary td-browse-button" disabled={saving||!base.trim()||!token.trim()} onClick={()=>setSourceOpen(true)}><FolderSearch size={16}/>{source?'更改来源文件夹':'连接并选择文件夹'}</button>}
+      {sourceOpen && <FolderDialog title="选择 TelDrive 来源" label="选择此文件夹" initial={source?.id||''} initialTrail={source?.trail}
+        remote={{base,token}} close={()=>setSourceOpen(false)} confirm={selected=>setSource(selected)}/>}
       {source&&<div className="td-selection"><small>监控此目录及其全部子目录</small><strong><Folder size={17}/>{source.path||'/'}</strong></div>}
-      <div className="td-destination"><span>保存到资源库</span><button className="text-button" disabled={!!monitor||folderEditing} onClick={()=>setTargetOpen(!targetOpen)}><Folder size={16}/>{targetName}<ChevronRight size={15}/></button></div>
-      {targetOpen&&<FolderPicker value={target} onBusyChange={setFolderEditing} onChange={(id,_label,path)=>{setTarget(id);setTargetName(path)}}/>}
+      <FolderField value={target} label="保存到资源库" disabled={!!monitor||saving} fallback={monitor?.target_path} onChange={setTarget}/>
       <label className="td-interval">同步方式<select aria-label="同步方式" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[...new Set([...intervals,minutes])].sort((a,b)=>a-b).map(v=><option key={v} value={v}>{intervalLabel(v)}</option>)}</select></label>
       <label className="td-interval">缺失副本<select aria-label="缺失补回策略" value={repair} onChange={e=>setRepair(e.target.value)}>
  <option value="follow">同步时补回，定时同步开启后也随检查补回</option><option value="auto">每次同步和资源检查后自动补回</option><option value="off">仅手动恢复</option></select></label>
  <p className="td-editor-note">补回会使用服务器下载和上传流量。修改策略不影响已排队任务。</p>
       {error&&<div className="inline-error" role="alert">{error}</div>}
     </div>
-    <div className="modal-actions"><button className="button secondary" onClick={onClose}>取消</button><button className="button primary" disabled={saving||folderEditing||browsing||!source||!name.trim()||!base.trim()} onClick={save}>{saving?<LoaderCircle className="spin" size={16}/>:<Check size={16}/>}保存监控</button></div>
+    <div className="modal-actions"><button className="button secondary" onClick={onClose}>取消</button><button className="button primary" disabled={saving||!source||!name.trim()||!base.trim()} onClick={save}>{saving?<LoaderCircle className="spin" size={16}/>:<Check size={16}/>}保存监控</button></div>
   </Modal>
 }
