@@ -1,5 +1,11 @@
 # 验证记录
 
+## 当前发布流程
+
+主分支和拉取请求的 [GitHub CI](https://github.com/MengStar-L/PikPakVault/actions/workflows/ci.yml) 执行前端构建、Go race 和 vet 检查、Linux 双架构打包及 systemd 更新与恢复检查。日常开发和发布不再运行浏览器测试。发布流程等待同一提交的主分支检查通过，校验安装包后公开正式版本。
+
+## 历史验证环境
+
 验证环境：Windows，Go 1.27.0（CGO_ENABLED=0）、Node.js 24.20.0、Playwright + 本机 Edge。自动化测试使用独立模拟上游；另在用户当前账号验证了专用根目录迁移。记录日期：2026-09-08。
 
 ## v0.3.0 TelDrive 同步验证
@@ -15,7 +21,7 @@
 - 全量 Go 测试与 vet；完整导入覆盖凭据重新加密、分享提取码、路径、收藏、播放进度、会话失效、任务暂停、错误密钥、重复 ZIP 成员、路径穿越与事务失败回滚。
 - 更新测试覆盖校验和、正式版本比较、安装包成员与架构、正常升级、启动检查失败回滚、更新进程中断后恢复。
 - Playwright 14 个测试通过；新增完整备份导出 → 新实例初始化导入 → 原密码登录，以及桌面、平板和手机更新确认弹窗。
-- [GitHub CI](https://github.com/MengStar-L/PikPakVault/actions/workflows/ci.yml) 执行 Linux race / vet、浏览器回归、双架构打包，以及独立 systemd 更新服务的真实进程故障测试。每次发布要求同一提交的 CI 成功，校验 Release 资产后才公开。
+- 当时的 GitHub CI 覆盖 Linux race / vet、浏览器回归、双架构打包及独立 systemd 更新服务的真实进程故障测试。
 
 ## 首次实现的自动化验证
 
