@@ -24,6 +24,8 @@ type App struct {
 	SecureCookies bool
 	Factory       func(Account) (pikpak.Provider, error)
 	MediaHTTP     *http.Client
+	catalog       catalogSearch
+	thumbs        thumbnailCache
 	TelDriveHTTP  *http.Client
 	RSSHTTP       *http.Client
 	gate          sync.RWMutex

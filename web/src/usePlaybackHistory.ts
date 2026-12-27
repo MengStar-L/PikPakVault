@@ -26,6 +26,7 @@ export function usePlaybackHistory() {
         client.setQueryData<{ file: FileNode }>(['detail', id], data => data && { ...data, file: update(data.file) })
         // Refetch lists which may have been in flight when playback started.
         void client.invalidateQueries({ queryKey: ['files'] })
+        void client.invalidateQueries({queryKey:['cinema']})
         return true
       } catch {
         toast.error('播放记录保存失败', {

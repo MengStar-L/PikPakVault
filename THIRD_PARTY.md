@@ -27,3 +27,8 @@ The exact versions are pinned in `go.sum` and `web/package-lock.json`. Go depend
 ## Managed aria2 runtime
 
 The application downloads aria2 1.37.0 as a separate executable; it is not linked into the Go binary. aria2 is licensed under GPL-2.0-or-later. Windows binaries and corresponding source: https://github.com/aria2/aria2/releases/tag/release-1.37.0. Linux static binaries, build instructions and source references: https://github.com/abcfy2/aria2-static-build/tree/1.37.0. Upstream source: https://github.com/aria2/aria2. Archive and executable SHA-256 values are pinned in internal/aria2/install.go.
+
+## Optional film and TV metadata
+
+- [Bangumi API](https://github.com/bangumi/api/blob/master/open-api/v0.yaml) supplies subject information and artwork links. Each matched title links to its source on [Bangumi](https://bgm.tv/).
+- [TVmaze](https://www.tvmaze.com/api#licensing) provides series data under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). The film library links back to the corresponding TVmaze show. Summaries may be shortened and HTML formatting removed.

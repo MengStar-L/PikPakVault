@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { clockTime, coverSource, groupShows, playLabel, progress, progressLabel, nextEpisode } from '../src/cinemaModel.ts'
+import { applyScale, readScale } from '../src/scale.ts'
+
+const video = (id, season, episode, extra = {}) => ({
+  id,
+  season,
+  episode,
+  group: 'a',
+  name: id,
+  title: '晨光',
+  series: true,
+  remote_id: 'r' + id,
+  state: 'present',
+  created: 0,
+  ...extra,
+})
+
+test('剧集按季和集排序，恢复最近一次播放的位置，看完后提示下一集', () => {
+  const first = video('1', 1, 1, { watched: true, played_at: 10 })
+  const second = video('2', 1, 2, { played_at: 20, position: 18, duration: 60 })
+  const third = video('3', 2, 1, { created: 5 })
+  const [show] = groupShows([third, second, first])
+  assert.deepEqual(
+    show.videos.map((v) => v.id),
+    ['1', '2', '3'],
+  )
+  assert.equal(show.current, second)
+  assert.equal(show.created, 5)
+  assert.equal(playLabel(show.current), '继续播放')
+  assert.equal(progress(show.current), 30)
+  assert.equal(progressLabel(second), '00:18 / 01:00')
+  const [next] = groupShows([third, { ...second, position: 0, watched: true }, first])
+  assert.equal(next.current, third)
+  assert.equal(next.last.id, '2')
+  assert.equal(next.finished, false)
+  assert.equal(nextEpisode([show], second), third)
+  assert.equal(nextEpisode([show], third), undefined)
+  assert.equal(nextEpisode([show], { ...third, id: 'missing' }), undefined)
+})
+
+test('完成和重看不混淆，未绑定或传输中的文件提供操作入口', () => {
+  const done = video('1', 1, 1, { watched: true, played_at: 30 })
+  const film = video('2', 1, 1, { group: 'b', series: false, duration: 3601, position: 3601 })
+  const [show, movie] = groupShows([done, film])
+  assert.equal(show.finished, true)
+  assert.equal(playLabel(done), '重新播放')
+  assert.equal(progress(done), 100)
+  assert.equal(movie.finished, false)
+  assert.equal(progress(film), 99)
+  assert.equal(clockTime(3601), '1:00:01')
+  assert.equal(playLabel({ ...film, remote_id: '' }), '恢复文件')
+  assert.equal(playLabel({ ...film, transfer: { job_id: 'test' } }), '查看任务')
+})
+
+test('网络匹配优先，仅在无海报或加载失败后请求缩略图', () => {
+  const pic = 'https://lain.bgm.tv/cover.jpg'
+  const fallback = '/api/v1/files/abc/thumbnail'
+  assert.equal(coverSource(pic, true, fallback, []), pic)
+  assert.equal(coverSource(undefined, false, fallback, []), '')
+  assert.equal(coverSource(pic, false, fallback, [pic]), '')
+  assert.equal(coverSource(undefined, true, fallback, []), fallback)
+  assert.equal(coverSource(pic, true, fallback, [pic]), fallback)
+  assert.equal(coverSource(pic, true, fallback, [pic, fallback]), '')
+})
+
+test('界面比例默认 90%，可恢复为 100%，异常值回退到默认比例', () => {
+  const values = new Map()
+  globalThis.localStorage = { getItem: (k) => values.get(k) ?? null }
+  globalThis.document = { documentElement: { style: { setProperty: (k, v) => values.set(k, v) } } }
+  assert.equal(readScale(), 90)
+  applyScale(readScale())
+  assert.equal(values.get('--ui-scale'), '0.9')
+  values.set('vault-zoom', '100')
+  assert.equal(readScale(), 100)
+  values.set('vault-zoom', '5')
+  assert.equal(readScale(), 90)
+})

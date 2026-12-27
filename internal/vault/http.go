@@ -177,6 +177,11 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	private.HandleFunc("POST /api/v1/accounts/{id}/verify", a.endpoint(a.accountVerify))
 	private.HandleFunc("POST /api/v1/accounts/{id}/verification", a.endpoint(a.accountVerificationPrepare))
 	private.HandleFunc("POST /api/v1/accounts/verification/complete", a.endpoint(a.accountVerificationComplete))
+	private.HandleFunc("GET /api/v1/cinema", a.endpoint(a.cinemaList))
+	private.HandleFunc("PUT /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaAdd))
+	private.HandleFunc("DELETE /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaRemove))
+	private.HandleFunc("POST /api/v1/cinema/match/{id}", a.endpoint(a.cinemaMatch))
+	private.HandleFunc("PATCH /api/v1/cinema/history/{id}", a.endpoint(a.cinemaHistory))
 	private.HandleFunc("GET /api/v1/files", a.endpoint(a.filesList))
 	private.HandleFunc("POST /api/v1/files", a.endpoint(a.folderCreate))
 	private.HandleFunc("GET /api/v1/files/{id}", a.endpoint(a.fileDetail))
@@ -924,16 +929,33 @@ func (a *App) played(w http.ResponseWriter, r *http.Request) error {
 func (a *App) position(w http.ResponseWriter, r *http.Request) error {
 	var v struct {
 		Position float64 `json:"position"`
+		Duration float64 `json:"duration"`
+		Ended    bool    `json:"ended"`
 	}
 	if e := decode(r, &v); e != nil {
 		return e
 	}
-	if math.IsNaN(v.Position) || math.IsInf(v.Position, 0) || v.Position < 0 || v.Position > 1e8 {
-		return fail(400, "Invalid playback position")
+	for _, seconds := range []float64{v.Position, v.Duration} {
+		if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 0 || seconds > 1e8 {
+			return fail(400, "播放时间无效")
+		}
 	}
-	_, e := a.Store.DB.Exec(`UPDATE nodes SET position=?,opened=? WHERE id=? AND trashed=0`, v.Position, now(), r.PathValue("id"))
+	if v.Duration > 0 {
+		v.Position = min(v.Position, v.Duration)
+	}
+	if v.Ended {
+		v.Position = 0
+	}
+	// Reset the resume point only on playback completion. A preview with no
+	// playback must never erase an existing bookmark or manufacture a viewing.
+	result, e := a.Store.DB.Exec(`UPDATE nodes SET position=?,opened=?,duration=CASE WHEN ?>0 THEN ? ELSE duration END,
+ watched=CASE WHEN ? THEN 1 WHEN ?>0 THEN 0 ELSE watched END
+ WHERE id=? AND kind='file' AND trashed=0`, v.Position, now(), v.Duration, v.Duration, v.Ended, v.Position, r.PathValue("id"))
 	if e != nil {
 		return e
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return fail(404, "文件已不可用")
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil

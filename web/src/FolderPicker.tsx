@@ -49,8 +49,8 @@ function FolderEditor({ children, deleting, reduce, onKeyDown }: { children: Rea
     transition={{ duration: reduce ? 0 : .18 }} onKeyDown={onKeyDown}>{children}</motion.div>
 }
 
-export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
-  value: string; onChange: (id: string, name: string, path: string) => void; exclude?: string[]; onBusyChange?: (busy: boolean) => void
+export function FolderPicker({ value, onChange, exclude = [], onBusyChange,readOnly=false }: {
+  readOnly?:boolean;value: string; onChange: (id: string, name: string, path: string) => void; exclude?: string[]; onBusyChange?: (busy: boolean) => void
 }) {
   // The displayed folder is the selected folder; there is no separate confirmation state.
   const current = value || 'root'
@@ -180,8 +180,8 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
         disabled={busy} onClick={e => navigate(crumbs.slice(0, i + 1), true, e.detail === 0)}>{c.name}</button></span>)}
       <span ref={crumbEnd} className="picker-crumb-end"/>
     </nav>
-      <button type="button" className="picker-create" aria-label="新建文件夹" title="新建文件夹" disabled={busy || (!q.data && !firstPage)} onClick={() => edit('create')}><FolderPlus size={16}/><span>新建</span></button>
-      {current !== 'root' && !!crumbs.length && folderMenu(current, name, true)}
+      {!readOnly&&<button type="button" className="picker-create" aria-label="新建文件夹" title="新建文件夹" disabled={busy || (!q.data && !firstPage)} onClick={() => edit('create')}><FolderPlus size={16}/><span>新建</span></button>}
+      {!readOnly&&current !== 'root' && !!crumbs.length && folderMenu(current, name, true)}
     </div>
     <AnimatePresence initial={false} mode="wait">{editing && <FolderEditor deleting={editing.kind === 'trash'} reduce={reduce} key={`${editing.kind}:${editing.id}`}
       onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); e.stopPropagation(); void saveFolder() } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!busy) { setEditing(null); setError('') } } }}>
@@ -197,7 +197,7 @@ export function FolderPicker({ value, onChange, exclude = [], onBusyChange }: {
             : q.isError ? <div className="picker-message picker-error" role="alert"><span>暂时无法读取子文件夹</span><small>{q.error.message}</small><button type="button" className="button secondary" onClick={() => q.refetch()} disabled={q.isFetching}><RefreshCw size={14} className={q.isFetching ? 'spin' : ''}/>重试</button></div>
             : folders.length ? folders.map(f => <div className="picker-row" key={f.id}><button type="button" disabled={busy} onClick={e => navigate([...crumbs, { id: f.id, name: f.name }], false, e.detail === 0)}>
               <Folder size={20}/><span>{f.name}</span><ChevronRight size={15}/>
-            </button>{folderMenu(f.id, f.name)}</div>) : <div className="picker-message"><FolderOpen size={28}/><span>{exclude.length ? '没有可进入的子文件夹' : '没有子文件夹'}</span><small>可在此新建文件夹，或直接保存到当前位置</small></div>}
+            </button>{!readOnly&&folderMenu(f.id, f.name)}</div>) : <div className="picker-message"><FolderOpen size={28}/><span>{exclude.length ? '没有可进入的子文件夹' : '没有子文件夹'}</span>{!readOnly&&<small>可在此新建文件夹，或直接保存到当前位置</small>}</div>}
         </FolderPage>
       </AnimatePresence>
     </div>

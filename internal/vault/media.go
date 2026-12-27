@@ -9,8 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -274,11 +274,34 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
-	if n.Kind != "file" || n.Trashed || n.RemoteID == "" || (q.Get("remote") != "" && q.Get("remote") != n.RemoteID) || (n.State != "present" && n.State != "drift") {
+	if n.Kind != "file" || n.Trashed || (q.Get("remote") != "" && q.Get("remote") != n.RemoteID) {
 		return fail(404, "Thumbnail file is not available")
+	}
+	available := n.RemoteID != "" && (n.State == "present" || n.State == "drift")
+	if !available {
+		if q.Get("cinema") != "1" {
+			return fail(404, "Thumbnail file is not available")
+		}
+		if _, _, err := a.cinemaItem(r.Context(), n.ID); err != nil {
+			return err
+		}
 	}
 	if folder := q.Get("folder"); folder != "" && (a.Store.Get("folder_previews") != "true" || !a.previewAncestor(n, folder, account)) {
 		return fail(404, "Folder preview is not available")
+	}
+	file := a.coverFile(n)
+	lock := &a.thumbs.locks[int(filepath.Base(file)[0])%len(a.thumbs.locks)]
+	lock.Lock()
+	defer lock.Unlock()
+	if b, ct := readCover(file); ct != "" {
+		if a.active() != account {
+			return fail(409, "Thumbnail account changed")
+		}
+		serveThumbnail(w, b, ct)
+		return nil
+	}
+	if !available {
+		return fail(404, "No cached thumbnail")
 	}
 	// Existing links usually remain valid for many requests. Refresh metadata
 	// only when absent or when the CDN reports an expired/missing link.
@@ -350,10 +373,7 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	if a.active() != account || (q.Get("folder") != "" && a.Store.Get("folder_previews") != "true") {
 		return fail(409, "Thumbnail settings or account changed")
 	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-	w.Header().Set("Cache-Control", "private, max-age=300")
-	w.Header().Set("Vary", "Cookie")
-	_, _ = w.Write(b)
+	a.thumbs.save(file, b)
+	serveThumbnail(w, b, ct)
 	return nil
 }

@@ -4,12 +4,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LayoutGroup, motion } from 'motion/react'
 import { Landscape } from './Landscape'
 import { toast } from 'sonner'
-import { FolderClosed, Clock3, Star, Film, Image, Music2, FileText, ArrowDownToLine, Trash2, ShieldCheck, Settings2, UsersRound, Plus, Menu, ChevronsUpDown, ArrowUpRight, LockKeyhole, KeyRound, ArrowRight, Cloud, LogOut, LoaderCircle, Rss, PanelLeftClose, PanelLeftOpen, Eye, EyeOff } from 'lucide-react'
+import { Clapperboard, FolderClosed, Clock3, Star, Film, Image, Music2, FileText, ArrowDownToLine, Trash2, ShieldCheck, Settings2, UsersRound, Plus, Menu, ChevronsUpDown, ArrowUpRight, LockKeyhole, KeyRound, ArrowRight, Cloud, LogOut, LoaderCircle, Rss, PanelLeftClose, PanelLeftOpen, Eye, EyeOff } from 'lucide-react'
 import { api, bytes, setCsrf } from './api'
 import type { Summary } from './api'
 import { AccountHealthAlert, accountIssue, useAccounts } from './AccountHealth'
 import { Logo, IconButton, Modal, Loading, ErrorState } from './components'
 import FileBrowser from './FileBrowser'
+import CinemaPage from './Cinema'
 import TelDrivePage from './TelDrive'
 import RSSPage from './RSS'
 import { AccountVerificationReturn } from './AccountVerification'
@@ -19,7 +20,7 @@ import { BackupImport, ImportReviewBanner } from './Maintenance'
 import { SettingsPage, type Preferences } from './SettingsPage'
 import { AccountsPage, TasksPage, RecoveryPage } from './pages'
 
-const navigation=[{path:'/files',label:'我的文件',icon:FolderClosed},{path:'/recent',label:'最近使用',icon:Clock3},{path:'/favorites',label:'我的收藏',icon:Star}]
+const navigation=[{path:'/files',label:'我的文件',icon:FolderClosed},{path:'/cinema',label:'影视库',icon:Clapperboard},{path:'/recent',label:'最近使用',icon:Clock3},{path:'/favorites',label:'我的收藏',icon:Star}]
 const categories=[{path:'/video',label:'视频',icon:Film,color:'purple'},{path:'/image',label:'图片',icon:Image,color:'rose'},{path:'/audio',label:'音频',icon:Music2,color:'amber'},{path:'/documents',label:'文档与其他',icon:FileText,color:'blue'}]
 
 export default function App(){
@@ -162,7 +163,7 @@ function Workspace(){
     </LayoutGroup>
   }
   const path=location.pathname;const view=path.split('/')[1]||'files';
-  const isFileView=!['accounts','tasks','recovery','settings','teldrive','rss'].includes(view);
+  const isFileView=!['cinema','accounts','tasks','recovery','settings','teldrive','rss'].includes(view);
   const navigationControl=<IconButton label="打开导航" className="mobile-menu" onClick={()=>setMenu(true)}><Menu size={21}/></IconButton>;
   const accountName=active?.name||'连接账号'
   const accountControl=<button className={`account-switch ${issue?'has-issue':''}`}
@@ -171,7 +172,7 @@ function Workspace(){
     <span className="avatar">{(active?.name||'V').slice(0,1).toUpperCase()}</span>
     <span className="account-name">{accountName}</span><ChevronsUpDown size={14}/>
   </button>
-  const section = tools.find(item => item.path === '/' + view)
+  const section = [...navigation,...tools].find(item => item.path === '/' + view)
   const SectionIcon = section?.icon ?? (view === 'settings' ? Settings2 : UsersRound)
   const sectionName = section?.label ?? (view === 'settings' ? '设置' : '账号管理')
   return <div className={`app-shell${compact?' compact-nav':''}`}>
@@ -193,7 +194,7 @@ function Workspace(){
       </header>}
       <AccountHealthAlert account={active}/>
       <div className="page-area">
-        {view==='rss'?<RSSPage/>:
+        {view==='cinema'?<CinemaPage key={accounts.data?.active_id} account={accounts.data?.active_id??''}/>:view==='rss'?<RSSPage/>:
           view==='teldrive'?<TelDrivePage/>:
           view==='accounts'?<AccountsPage/>:
           view==='tasks'?<TasksPage/>:

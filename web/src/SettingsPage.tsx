@@ -1,3 +1,4 @@
+import { applyScale, readScale, scales } from './scale'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -20,6 +21,7 @@ import {
   RotateCcw,
   Server,
   ShieldCheck,
+  Scaling,
   SlidersHorizontal,
   Wifi,
 } from 'lucide-react'
@@ -83,6 +85,7 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
     scroller.current?.scrollTo({ top: 0, behavior: 'instant' })
   }, [section.key])
   const general = section.key === 'general'
+  const [scale, setScale] = useState(readScale)
   const client = useQueryClient()
   const [saving, setSaving] = useState(false)
   const [job, setJob] = useState<string | null>(null)
@@ -223,6 +226,21 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
                     )}
                   </section>
                   <section className="prefs-panel pref-options">
+                    <div className="pref-row">
+                      <label htmlFor="ui-scale"><span className="pref-icon"><Scaling size={18}/></span>界面比例 · 本机</label>
+                      <select id="ui-scale" value={scale} onChange={e => {
+                        const next = Number(e.target.value)
+                        applyScale(next)
+                        setScale(next)
+                        try {
+                          localStorage.setItem('vault-zoom',String(next))
+                        } catch {
+                          toast.info('当前浏览器无法保存比例，本次设置仅在当前页面生效')
+                        }
+                      }}>
+                       {scales.map(value=><option key={value} value={value}>{value}%{value===90?'（默认）':''}</option>)}
+                      </select>
+                    </div>
                     <div className="pref-row">
                       <label htmlFor="scan-interval">
                         <span className="pref-icon green">

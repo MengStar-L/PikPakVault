@@ -28,10 +28,10 @@ export function FileBreadcrumb({crumbs,parent,title,reduce,headingRef,onNavigate
     let disposed=false
     function measure(){
       if(disposed||!container||!ruler)return
-      const width=container.clientWidth
+      const width=container.getBoundingClientRect().width
       if(!width)return
       const size=(selector:string)=>ruler.querySelector(selector)!.getBoundingClientRect().width
-      const gap=parseFloat(getComputedStyle(container).columnGap)||0
+      const gap=(parseFloat(getComputedStyle(container).columnGap)||0)*width/(container.offsetWidth||width)
       const separator=size('.path-separator')+gap*2
       const root=size('.breadcrumb-home')
       const heading=size('.breadcrumb-title')

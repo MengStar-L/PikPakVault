@@ -18,6 +18,7 @@ import {
   Check,
   CheckSquare2,
   ChevronDown,
+  Clapperboard,
   Ellipsis,
   Folder,
   FolderInput,
@@ -459,6 +460,9 @@ export default function FileBrowser({
       if (Array.isArray(ids) && ids.length) action('move', ids, { parent_id: target })
     } catch {}
   }
+  function addToCinema(file:FileNode){
+    navigate('/cinema?add='+encodeURIComponent(file.id))
+  }
   function menuItems(file: FileNode) {
     const ids = selectedIDs.has(file.id) ? selected : [file.id]
     return (
@@ -480,6 +484,7 @@ export default function FileBrowser({
               <Play size={16} />
               {file.kind === 'folder' ? '打开文件夹' : '打开预览'}
             </ContextMenu.Item>
+            {file.kind==='folder'&&<ContextMenu.Item onSelect={()=>addToCinema(file)}><Clapperboard size={16}/>添加到影视库</ContextMenu.Item>}
             {fileType(file) === 'video' && (
               <ContextMenu.Item
                 disabled={!canPlayExternally(file) || !!potplayer.busy}
@@ -1027,6 +1032,7 @@ export default function FileBrowser({
                                                 使用 PotPlayer 播放
                                               </Dropdown.Item>
                                             )}
+                                            {file.kind==='folder'&&<Dropdown.Item onSelect={()=>addToCinema(file)}><Clapperboard size={15}/>添加到影视库</Dropdown.Item>}
                                             <Dropdown.Item onSelect={() => setDetail(file)}>
                                               <Info size={15} />
                                               详情与来源

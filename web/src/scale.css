@@ -1,0 +1,31 @@
+/* Keep the viewport and fixed-position portal anchors in browser pixels.
+   Scale their contents instead so Radix menus still land at the pointer. */
+@supports (zoom: 0.9) {
+  #root,
+  .modal,
+  .dropdown-content,
+  [data-sonner-toast] {
+    zoom: var(--ui-scale, 0.9);
+  }
+  #root .app-shell,
+  #root .boot,
+  .modal.drawer,
+  .mobile-nav-modal.modal {
+    max-width: calc(100vw / var(--ui-scale));
+    height: calc(100dvh / var(--ui-scale));
+    max-height: calc(100dvh / var(--ui-scale));
+  }
+  #root :is(.login-page, .verification-return-page) {
+    min-height: calc(100dvh / var(--ui-scale));
+  }
+  .modal:not(.drawer, .mobile-nav-modal) {
+    max-width: calc(100vw / var(--ui-scale) - 20px);
+    max-height: calc(94dvh / var(--ui-scale));
+  }
+  @media (max-width: 650px) {
+    .modal.media-modal {
+      width: calc(100vw / var(--ui-scale));
+      max-width: none;
+    }
+  }
+}

@@ -24,7 +24,13 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/files` | `{name,parent_id}` 新建逻辑文件夹及持久化远端任务 |
 | GET `/files/{id}` | `{file,path,source}`，不包含分享提取码 |
 | POST `/files/action` | `{account_id,ids,action,name?,parent_id?,favorite?,batch?,revisions?}`。支持 rename/move/favorite/trash/restore/purge。purge 先传 `preview:true` 获取 paths、folders、files、snapshot，再传 `confirm:true` 和 snapshot。批处理返回 succeeded、skipped 和按 ID 列出的 failed。 |
-| PATCH `/files/{id}/position` | `{position}`，秒；同时更新最近使用时间 |
+| POST `/files/{id}/played` | 在播放器开始播放或调用外部播放器时记录 `played_at`，打开预览不计入播放 |
+| PATCH `/files/{id}/position` | `{position,duration?,ended?}`，时间单位为秒。`ended=true` 标记看完并清空续播位置。正数进度恢复为观看中。 |
+| GET `/cinema` | 返回 `account_id,folders,items,metadata`。`items[].lookup` 关联共享资料，`matched=false` 表示需要查询或刷新。仅遍历本地已管理节点。 |
+| PUT `/cinema/folders/{id}` | `{kind,online}`，类型为 `auto`、`movies` 或 `series`。按本地文件夹 ID 新增或更新，拒绝嵌套添加。 |
+| DELETE `/cinema/folders/{id}` | 移除影视目录配置，保留原文件和播放记录。 |
+| POST `/cinema/match/{id}` | 视频节点 ID。`{}` 自动匹配，`{query}` 搜索候选，`{query,source,choose}` 选择候选 ID，`{refresh:true}` 恢复自动匹配。目录关闭联网时返回 409。 |
+| PATCH `/cinema/history/{id}` | `{action}` 取 `watched` 或 `reset`。仅操作影视库中的单个视频。 |
 | POST `/imports/preview` | `{link,pass_code?}`，返回分享递归清单 |
 | POST `/imports` | `{items:[{link,pass_code?,parent_id?,selected?:[顶层分享文件ID],preview?:[Entry]}]}`，每次最多 100 个来源；preview 仅用于显示已选分享项目，不作为恢复或核验依据 |
 | PUT `/sources/{id}` | `{link,pass_code?,selected?}`，更新来源，保留原逐文件清单 |
@@ -55,6 +61,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 
 ## 持久化与恢复
 
+- 数据库版本 5 增加 `cinema_folders`、`cinema_matches` 和节点字段 `duration`、`watched`。升级与导入旧备份时沿用既有 `position` 和 `played_at`。
 - `nodes` 保存本地期望目录、来源相对路径、大小、哈希、收藏、回收站、播放进度和版本号。
 - `sources` 保存原始来源及逐文件清单，提取码单独加密。不会将临时播放地址当作恢复来源。
 - `bindings` 按 `(account_id,node_id)` 保存远端 ID 和可用状态。账号身份不匹配时拒绝更新。

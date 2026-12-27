@@ -32,6 +32,9 @@ func backupTables(s *Store) []string {
 	if version >= 3 {
 		tables = append(tables, "rss_subscriptions", "rss_entries")
 	}
+	if version >= 5 {
+		tables = append(tables, "cinema_folders", "cinema_matches")
+	}
 	return tables
 }
 
@@ -376,7 +379,7 @@ func replaceData(dst, src *Store) error {
 		return e
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
+	for _, table := range []string{"cinema_folders", "cinema_matches", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
 		if _, e = tx.Exec(`DELETE FROM ` + table); e != nil {
 			return e
 		}
