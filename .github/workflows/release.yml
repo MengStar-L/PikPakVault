@@ -18,13 +18,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Require passing CI for this commit
+      - name: Wait for passing main CI for this commit
+        timeout-minutes: 60
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(git rev-list -n 1 "$GITHUB_REF_NAME")
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&status=success" --jq '[.workflow_runs[] | select(.head_branch == "main")] | length')
-          test "$count" -gt 0
+          # The main branch and its tag can arrive in the same push.
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push"
+          while true; do
+            state=$(gh api "$runs" --jq '.workflow_runs[0] | .conclusion // .status // "pending"')
+            echo "main CI for $sha: $state"
+            case "$state" in
+              success) break ;;
+              pending|requested|queued|waiting|in_progress) sleep 30 ;;
+              *) echo "::error::Main CI did not pass ($state)"; exit 1 ;;
+            esac
+          done
       - name: Build and inspect release packages
         run: |
           version=${GITHUB_REF_NAME#v}
