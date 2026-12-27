@@ -1,4 +1,4 @@
-param([string]$Version = '0.3.19')
+param([string]$Version = '0.3.20')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
