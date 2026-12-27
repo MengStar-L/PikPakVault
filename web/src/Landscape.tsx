@@ -1,6 +1,6 @@
 import { useId } from 'react'
 
-/** The same lakeside view frames sign-in, storage and recovery. */
+/** The same lakeside view frames sign-in, storage and settings. */
 export function Landscape({panorama=false}:{panorama?:boolean}) {
   const id = useId()
   const fill = (name: string) => `url(#${id}-${name})`

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, CheckCircle2, Download, FolderInput, Github, LoaderCircle, RefreshCw, ShieldCheck, Upload } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, CheckCircle2, Download, FolderInput, Github, LoaderCircle, RefreshCw, ShieldCheck, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, csrf, setCsrf } from './api'
 import { Modal } from './components'
@@ -64,20 +64,72 @@ export function UpdatePanel() {
   const query = useQuery({ queryKey: ['updates'], queryFn: () => api<UpdateInfo>('/updates'), refetchInterval: q => activePhases.includes(q.state.data?.status.phase || '') ? 2000 : 30000, retry: false })
   const [checking, setChecking] = useState(false)
   const [installing, setInstalling] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  const [confirmTag, setConfirmTag] = useState('')
+  const [checkError, setCheckError] = useState('')
   const data = query.data
   const pending = activePhases.includes(data?.status.phase || '')
-  async function check() { setChecking(true); try { client.setQueryData(['updates'], await api<UpdateInfo>('/updates/check', {})) } catch (e) { toast.error((e as Error).message) } finally { setChecking(false) } }
-  async function install() { setInstalling(true); try { client.setQueryData(['updates'], await api<UpdateInfo>('/updates/install', { tag: data?.release?.tag_name, confirm: true })); setConfirm(false) } catch (e) { toast.error((e as Error).message) } finally { setInstalling(false) } }
-  return <section className="settings-section update-section"><div className="settings-title"><span className="settings-icon blue"><Github size={22} /></span><div><h2>程序更新</h2><p>从 GitHub 获取正式版本，由你确认后安装。</p></div></div><div className="update-body">
-    <div className="update-version"><span className="update-version-icon"><RefreshCw size={24} className={pending ? 'spin' : ''} /></span><div><strong>{pending ? '正在更新程序' : data?.available ? `发现新版本 ${data.release?.tag_name}` : `PikPak Vault ${data?.current ? 'v' + data.current : ''}`}</strong><p>{data?.checked ? `最近检查：${new Date(data.checked * 1000).toLocaleString('zh-CN')}` : '检查已发布的 Linux 安装包'}</p></div><button type="button" className="button secondary" disabled={checking || pending || !data} onClick={check}><RefreshCw size={15} className={checking ? 'spin' : ''} />{checking ? '检查中…' : '检查更新'}</button></div>
-    {data?.error && <div className="inline-error" role="alert">{data.error}</div>}
+  async function check() {
+    setChecking(true)
+    try {
+      client.setQueryData(['updates'], await api<UpdateInfo>('/updates/check', {}))
+      setCheckError('')
+    } catch (e) {
+      setCheckError((e as Error).message)
+    } finally {
+      setChecking(false)
+    }
+  }
+  async function install() {
+    if (!confirmTag || confirmTag !== data?.release?.tag_name || !data.available || !data.can_install || failed || pending) {
+      setConfirmTag('')
+      toast.info('版本或更新状态已变化，请重新检查')
+      return
+    }
+    setInstalling(true)
+    try {
+      client.setQueryData(['updates'], await api<UpdateInfo>('/updates/install', { tag: confirmTag, confirm: true }))
+      setConfirmTag('')
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setInstalling(false)
+    }
+  }
+  const failed = !!checkError || !!data?.error || !!query.error
+  const available = !failed && data?.available && data.release
+  return <section className="prefs-panel update-section"><div className="update-body">
+    <div className="update-version">
+      <span className="update-version-icon"><RefreshCw size={23} className={pending ? 'spin' : ''}/></span>
+      <div>
+        <strong>{pending ? '正在更新程序' : failed ? '检查未完成' : available ? `发现新版本 ${available.tag_name}`
+          : data?.release ? '未发现新版本' : data ? '尚未检查更新' : '正在读取更新状态'}</strong>
+        {data?.checked ? <p>上次检查　{new Date(data.checked * 1000).toLocaleString('zh-CN')}</p> : null}
+      </div>
+      <button type="button" className="button secondary" disabled={checking || pending || installing} onClick={check}>
+        <RefreshCw size={15} className={checking ? 'spin' : ''}/>{checking ? '检查中…' : '检查更新'}
+      </button>
+    </div>
+    {(checkError || data?.error) && <div className="inline-error" role="alert">{checkError || data?.error}</div>}
     {query.error && <p role="status">{pending ? '服务正在重启，页面会自动重新连接…' : '暂时无法获取状态，正在重新连接…'}</p>}
-    {data?.status.phase && <div className={`update-progress ${pending ? 'active' : ''}`} role="status">{pending ? <LoaderCircle className="spin" size={17} /> : <CheckCircle2 size={17} />}<span>{data.status.message || data.status.phase}</span></div>}
-    {data?.release && <div className="release-preview"><a href={data.release.html_url} target="_blank" rel="noreferrer">{data.release.tag_name} · 查看发布说明<ArrowUpRight size={15} /></a>{data.release.body && <p>{data.release.body}</p>}</div>}
-    <div className="update-foot"><p>{data?.reason || '安装前自动备份程序与全部数据；启动检查失败时回滚。服务重启期间页面会自动重连。'}</p>{data?.available && (data.can_install ? <button type="button" className="button primary" disabled={pending} onClick={() => setConfirm(true)}><Download size={16} />安装更新</button> : <a className="button secondary" target="_blank" rel="noreferrer" href={data.release?.html_url}><Download size={16} />下载安装包</a>)}</div>
-    <a className="update-repository" target="_blank" rel="noreferrer" href={`https://github.com/${data?.repository || 'MengStar-L/PikPakVault'}`}><Github size={14} />{data?.repository || 'MengStar-L/PikPakVault'}<ArrowUpRight size={13} /></a>
-  </div><Modal open={confirm} onClose={() => !installing && setConfirm(false)} title={`安装 ${data?.release?.tag_name || '更新'}`}><div className="modal-body maintenance-body"><p>程序将下载并校验安装包，停止服务、备份数据并启动新版本。未完成的传输任务在重启后核对状态继续执行，网页会短暂断开。</p><p>如果新版本启动检查失败，将自动恢复旧程序和更新前的数据。</p></div><div className="modal-actions"><button type="button" className="button secondary" disabled={installing} onClick={() => setConfirm(false)}>取消</button><button type="button" className="button primary" disabled={installing} onClick={install}>{installing && <LoaderCircle className="spin" size={16} />}确认更新并重启</button></div></Modal></section>
+    {data?.status.phase && <div className={`update-progress ${pending ? 'active' : ''}`} role="status">
+      {pending ? <LoaderCircle className="spin" size={17}/> : data.status.phase === 'completed' ? <CheckCircle2 size={17}/> : <AlertCircle size={17}/>}
+      <span>{!pending && `上次安装 ${data.status.tag || ''} · `}{data.status.message || data.status.phase}</span>
+    </div>}
+    {data?.release && <div className="release-preview">
+      <a href={data.release.html_url} target="_blank" rel="noreferrer">
+        {failed && '上次成功检查 · '}{data.release.tag_name} · GitHub <ArrowUpRight size={15}/>
+      </a>
+      {data.release.body && <details><summary>发布说明</summary><p>{data.release.body}</p></details>}
+    </div>}
+    {(data?.reason || available) && <div className="update-foot"><p>{data?.reason}</p>
+      {available && (data.can_install
+        ? <button type="button" className="button primary" disabled={pending || checking} onClick={() => setConfirmTag(available.tag_name)}><Download size={16}/>安装更新</button>
+        : <a className="button secondary" target="_blank" rel="noreferrer" href={available.html_url}><Download size={16}/>下载安装包</a>)}
+    </div>}
+    <a className="update-repository" target="_blank" rel="noreferrer" href={`https://github.com/${data?.repository || 'MengStar-L/PikPakVault'}`}>
+      <Github size={14}/>{data?.repository || 'MengStar-L/PikPakVault'}<ArrowUpRight size={13}/>
+    </a>
+  </div><Modal open={!!confirmTag} onClose={() => !installing && setConfirmTag('')} title={`安装 ${confirmTag}`}><div className="modal-body maintenance-body"><p>程序将下载并校验安装包，停止服务、备份数据并启动新版本。未完成的传输任务在重启后核对状态继续执行，网页会短暂断开。</p><p>如果新版本启动检查失败，将自动恢复旧程序和更新前的数据。</p></div><div className="modal-actions"><button type="button" className="button secondary" disabled={installing} onClick={() => setConfirmTag('')}>取消</button><button type="button" className="button primary" disabled={installing} onClick={install}>{installing && <LoaderCircle className="spin" size={16} />}确认更新并重启</button></div></Modal></section>
 }
 
 export function ImportReviewBanner() {

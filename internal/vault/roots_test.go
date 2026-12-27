@@ -165,6 +165,27 @@ func TestRootPathChangeDoesNotRestoreDeletedContent(t *testing.T) {
 	}
 }
 
+func TestSettingsPatchPreservesUnrelatedPreferences(t *testing.T) {
+	a, _ := testApp(t)
+	sessionForTest(t, a)
+	h := a.Handler(nil)
+	patch := func(body map[string]any) {
+		t.Helper()
+		if r := request(t, h, "PATCH", "/api/v1/settings", body, "test-csrf"); r.Code != 200 {
+			t.Fatal(r.Body.String())
+		}
+	}
+	patch(map[string]any{"scan_minutes": 60, "proxy_default": true})
+	patch(map[string]any{"folder_previews": true})
+	if a.Store.Get("scan_minutes") != "60" || a.Store.Get("proxy_default") != "true" {
+		t.Fatal("partial update reset unrelated settings")
+	}
+	patch(map[string]any{"scan_minutes": 0, "proxy_default": false})
+	if a.Store.Get("scan_minutes") != "0" || a.Store.Get("proxy_default") != "false" || a.Store.Get("folder_previews") != "true" {
+		t.Fatal("explicit zero and false must turn off only the requested settings")
+	}
+}
+
 func TestRootSettingsAreValidatedAndQueuedAtomically(t *testing.T) {
 	a, _ := testApp(t)
 	sessionForTest(t, a)

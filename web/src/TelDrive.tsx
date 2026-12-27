@@ -33,10 +33,16 @@ export default function TelDrivePage() {
     catch(e) { toast.error((e as Error).message) } finally { setStarting('') }
   }
   return <div className="scroll-page td-page">
-    <div className="page-heading"><div><span className="eyebrow">FROM TELEGRAM TO YOUR COLLECTION</span><h1>TelDrive 同步</h1><p>把 Telegram 中的收藏，上传到你的 PikPak 资源库。</p></div><button className="button primary" onClick={()=>setEditing('new')}><Plus size={17}/>添加监控</button></div>
-    <div className="td-overview"><span className="td-symbol"><CloudUpload size={29}/></span><div><strong>文件夹到文件夹，收藏自动归位。</strong><p>保留子目录，跳过已保存的文件。按需手动同步，也可以开启定时检查。</p></div><span className="td-account"><small>当前上传账号</small><strong>{active?.name || '尚未连接'}</strong></span></div>
-    {!active && <div className="warning-box"><Unplug size={18}/><span>连接并验证 PikPak 账号后即可开始同步。</span><Link to="/accounts">连接账号</Link></div>}
-    {q.isLoading ? <Loading/> : q.error ? <ErrorState error={q.error} retry={()=>q.refetch()}/> : !q.data?.monitors.length ? <EmptyState icon={FolderSearch} title="选择一个值得收藏的文件夹" description="连接你的 TelDrive，指定来源和保存位置。默认只在你点击同步时运行。"/> :
+    <div className="section-toolbar">
+      <div className="counter-line">
+        <span>监控 <b>{q.data?.monitors.length ?? '—'}</b></span>
+        <span>定时同步 <b>{q.data?.monitors.filter(item => item.auto_minutes > 0).length ?? '—'}</b></span>
+        <span>缓存 <b>{cache.data ? bytes(cache.data.bytes) : '—'}</b></span>
+      </div>
+      <button className="button primary" onClick={() => setEditing('new')}><Plus size={17}/>添加监控</button>
+    </div>
+    {q.data && accounts.data && !active && <div className="warning-box"><Unplug size={18}/><span>连接并验证 PikPak 账号后即可开始同步。</span><Link to="/accounts">连接账号</Link></div>}
+    {q.isLoading ? <Loading/> : q.error ? <ErrorState error={q.error} retry={()=>q.refetch()}/> : !q.data?.monitors.length ? <EmptyState icon={FolderSearch} title="暂无监控文件夹" description="添加监控后，可手动同步或设定检查间隔。"/> :
       <div className="td-monitors">{q.data.monitors.map((m,index)=><motion.article className="td-card" key={m.id} initial={reduce?false:{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{duration:.25,delay:Math.min(index*.04,.2)}}>
         <div className="td-card-heading"><span className="td-folder-icon"><Folder size={23}/></span><h2>{m.name}</h2><span className={`td-mode ${m.auto_minutes?'automatic':''}`}><Timer size={13}/>{intervalLabel(m.auto_minutes)}</span></div>
         <div className="td-paths"><div><small>TelDrive 来源</small><strong title={m.folder_path||'/'}>{m.folder_path||'/'}</strong><span>{m.base_url}</span></div><ArrowRight size={18}/><div><small>PikPak 资源库内路径</small><strong>{m.target_path||'我的文件'}</strong><span>位于设置中的云端保存目录下</span></div></div>
@@ -44,7 +50,7 @@ export default function TelDrivePage() {
         <footer><Link className="text-button" to="/tasks">查看传输任务<ChevronRight size={14}/></Link><button className="button secondary small" onClick={()=>setEditing(m)}><Settings2 size={15}/>配置</button><button className="button primary small" disabled={!!starting||active?.status!=='ready'} onClick={()=>sync(m)}>{starting===m.id?<LoaderCircle className="spin" size={15}/>:<RefreshCw size={15}/>}立即同步</button></footer>
       </motion.article>)}</div>}
     <div className="td-cache"><div><strong>专用 aria2 · 下载缓存</strong><p>{cache.data?`${cache.data.files} 个任务 · 已占用 ${bytes(cache.data.bytes)} · 可清理 ${bytes(cache.data.reclaimable)}`:'正在读取缓存状态'}</p>{cache.data&&!cache.data.aria2_available&&<p>首次同步时将自动下载并校验专用 aria2 1.37.0，无需系统安装。</p>}{cache.error&&<p className="danger-text">{(cache.error as Error).message}</p>}</div><button className="button secondary small" disabled={!cache.data?.reclaimable||clearing} onClick={()=>setConfirmClear(true)}>清理闲置缓存</button></div>
-    <div className="td-help"><CloudUpload size={18}/><p>先由 aria2 下载到服务器缓存，再上传至 PikPak；传输会消耗服务器磁盘及上下行流量。上传核验成功后自动清理缓存，暂停或失败时保留以便续传。源端删除不会删除云端副本。切换账号后，后续扫描使用新账号，已有任务仍属于原账号。</p></div>
+    <div className="td-help"><CloudUpload size={18}/><p>同步占用服务器磁盘和上下行流量。切换账号后，新任务使用新账号。</p></div>
     <Confirm open={confirmClear} onClose={()=>setConfirmClear(false)} title="清理闲置下载缓存？" label="清理缓存" busy={clearing} confirm={clearCache}><p>清理已停止任务的临时文件及下载进度，保留资源记录、来源和上传会话。之后重试会重新下载；运行或排队中的任务不会被清理。</p></Confirm>
     {editing && <MonitorDialog monitor={editing==='new'?null:editing} onClose={()=>setEditing(null)}/>}
   </div>

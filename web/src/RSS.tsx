@@ -2,13 +2,13 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ArrowUpRight, Check, ChevronDown, Clock3, Folder, History, LoaderCircle, Pause, Play, Plus, RefreshCw, Rss, Settings2, ShieldCheck, Trash2, Unplug } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, Clock3, Folder, History, LoaderCircle, Pause, Play, Plus, RefreshCw, Rss, Settings2, Trash2, Unplug } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from './api'
 import type { Job } from './api'
 import { Confirm, EmptyState, ErrorState, FolderPicker, IconButton, Loading, Modal, Status } from './components'
 import { FolderPickerPanel } from './FolderPicker'
-import { TaskDetail } from './pages'
+import { TaskDetail } from './TaskDetail'
 import { useJobRetry } from './useJobRetry'
 import './rss.css'
 
@@ -58,19 +58,24 @@ export default function RSSPage() {
     finally { submitting.current = false; setPending('') }
   }
   return <div className="scroll-page rss-page">
-    <div className="page-heading"><div className="heading-copy"><span className="eyebrow">NEW FINDS, AUTOMATICALLY KEPT</span><h1>RSS 订阅</h1><p>订阅你喜欢的更新，新资源自动存入专属文件夹。</p></div><button className="button primary" onClick={() => setEditing('new')}><Plus size={17}/>添加订阅</button></div>
-    <div className="rss-overview"><span className="rss-symbol"><Rss size={27}/></span><div className="rss-overview-copy"><strong>每一份更新，都有自己的归处。</strong><p>一个订阅，一个保存位置。自动检查新条目，已发现的内容不重复转存。</p></div><div className="rss-stats"><span><strong>{active}</strong><small>自动订阅</small></span><span><strong>{saved}</strong><small>已保存</small></span></div></div>
+    <div className="section-toolbar">
+      <div className="counter-line">
+        <span>订阅 <b>{subscriptions.length}</b></span>
+        <span>启用 <b>{active}</b></span>
+        <span>已保存 <b>{saved}</b></span>
+      </div>
+      <button className="button primary" onClick={() => setEditing('new')}><Plus size={17}/>添加订阅</button>
+    </div>
     {q.data && !q.data.active_account && <div className="warning-box rss-account-note"><Unplug size={18}/><span>连接并验证 PikPak 账号后，新资源才能开始保存。</span><Link to="/accounts">连接账号<ArrowUpRight size={14}/></Link></div>}
-    {q.isPending ? <Loading/> : q.error ? <ErrorState error={q.error} retry={() => q.refetch()}/> : !subscriptions.length ? <EmptyState icon={Rss} title="让新内容，自己来到收藏里" description="添加 RSS 或 Atom 地址，选择一个文件夹。默认从首次成功检查之后的新条目开始保存。"><button className="button secondary" onClick={() => setEditing('new')}><Plus size={16}/>创建第一个订阅</button></EmptyState> :
+    {q.isPending ? <Loading/> : q.error ? <ErrorState error={q.error} retry={() => q.refetch()}/> : !subscriptions.length ? <EmptyState icon={Rss} title="暂无订阅" description="支持 RSS 和 Atom，默认只保存首次检查后的新条目。"><button className="button secondary" onClick={() => setEditing('new')}><Plus size={16}/>创建第一个订阅</button></EmptyState> :
       <div className="rss-subscriptions">{subscriptions.map((s, index) => <motion.article className={`rss-card${s.enabled ? '' : ' is-paused'}`} key={s.id} initial={reduce ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .28, delay: Math.min(index * .035, .18) }}>
         <div className="rss-card-heading"><span className="rss-feed-icon"><Rss size={20}/></span><div><h2>{s.name}</h2><p title={feedAddress(s.url)}>{feedAddress(s.url)}</p></div><span className={`rss-mode ${s.enabled ? 'automatic' : ''}`}>{s.enabled ? <Clock3 size={13}/> : <Pause size={13}/>} {s.enabled ? interval(s.interval_minutes) : '已暂停'}</span></div>
         <Link className="rss-target" to={`/files?folder=${encodeURIComponent(s.parent_id)}`}><Folder size={19}/><span><small>保存到</small><strong>{s.target_path || '我的文件'}</strong></span><ArrowUpRight size={16}/></Link>
         <div className="rss-card-stats"><span><i className="saved"/><strong>{s.counts.saved}</strong> 已保存</span><span><i className="pending"/><strong>{s.counts.pending}</strong> 保存中</span><span><i className="failed"/><strong>{s.counts.failed}</strong> 待处理</span><span><strong>{s.counts.skipped}</strong> 已跳过</span></div>
         <div className="rss-last-check"><span><Clock3 size={13}/>上次检查 · {time(s.last_checked)}</span>{s.enabled && s.next_check > 0 && <span>下次 · {time(s.next_check)}</span>}</div>
-        {s.last_error ? <div className="rss-card-error" role="status">{s.last_error}</div> : s.last_job ? <div className="rss-job-state"><Status state={s.last_job.state}/><span>{s.last_job.message || '正在检查订阅内容'}</span></div> : <p className="rss-first-check">{s.initialized ? '等待下次检查，新内容会自动出现在目标目录。' : s.import_existing ? '首次检查将同时保存订阅中现有的资源。' : '首次成功检查建立记录，之后只保存新增资源。'}</p>}
+        {s.last_error ? <div className="rss-card-error" role="status">{s.last_error}</div> : s.last_job ? <div className="rss-job-state"><Status state={s.last_job.state}/><span>{s.last_job.message || '正在检查订阅内容'}</span></div> : <p className="rss-first-check">{s.initialized ? '等待下次检查' : s.import_existing ? '首次检查将同时保存订阅中现有的资源。' : '首次成功检查建立记录，之后只保存新增资源。'}</p>}
         <footer><button className="text-button" onClick={() => setDetails(s)}><History size={15}/>订阅记录</button><div className="rss-card-controls"><IconButton label={`编辑 ${s.name}`} onClick={() => setEditing(s)}><Settings2 size={16}/></IconButton><IconButton label={`移除 ${s.name}`} disabled={!!pending} onClick={() => setRemoving(s)}><Trash2 size={16}/></IconButton><button className="button secondary small" disabled={!!pending} onClick={() => void action(s, 'toggle')}>{pending === `${s.id}:toggle` ? <LoaderCircle size={14} className="spin"/> : s.enabled ? <Pause size={14}/> : <Play size={14}/>} {s.enabled ? '暂停' : '启用'}</button><button className="button primary small" disabled={!!pending || running(s.last_job) || !q.data?.active_account} onClick={() => void action(s, 'check')}>{pending === `${s.id}:check` || running(s.last_job) ? <LoaderCircle size={14} className="spin"/> : <RefreshCw size={14}/>} {running(s.last_job) ? '检查中' : '立即检查'}</button></div></footer>
       </motion.article>)}</div>}
-    <p className="rss-help"><ShieldCheck size={16}/><span>支持 RSS / Atom 中的磁链、PikPak 分享链接和公开可下载附件。保存进度可在订阅记录和传输任务中查看；暂停订阅不取消已创建的任务。后续新任务使用当前 PikPak 账号。</span></p>
     {editing && <SubscriptionDialog subscription={editing === 'new' ? null : editing} onClose={() => setEditing(null)}/>}
     {details && <EntryDialog subscription={subscriptions.find(s => s.id === details.id) || details} onClose={() => setDetails(null)}/>}
     <Confirm open={!!removing} onClose={() => setRemoving(null)} title="移除这个 RSS 订阅？" label="移除订阅" danger busy={pending.endsWith(':delete')} confirm={() => removing && void action(removing, 'delete')}><p>停止跟踪“{removing?.name}”的新内容，并移除订阅记录。已经保存的文件、来源与传输任务都会保留。</p></Confirm>

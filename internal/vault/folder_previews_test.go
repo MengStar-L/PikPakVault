@@ -9,6 +9,40 @@ import (
 	"pikpakvault/internal/pikpak"
 )
 
+func TestFolderCountsIncludeOnlyDirectLibraryChildren(t *testing.T) {
+	a, f := testApp(t)
+	for _, n := range []Node{
+		{ID: "parent", ParentID: "root", Kind: "folder"},
+		{ID: "empty", ParentID: "parent", Kind: "folder"},
+		{ID: "nested", ParentID: "parent", Kind: "folder"},
+		{ID: "child", ParentID: "parent", Kind: "file"},
+		{ID: "deleted", ParentID: "parent", Kind: "file"},
+		{ID: "grandchild", ParentID: "nested", Kind: "file"},
+	} {
+		n.Name = n.ID
+		if err := a.Store.InsertNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.Store.DB.Exec(`UPDATE nodes SET trashed=1 WHERE id='deleted'`); err != nil {
+		t.Fatal(err)
+	}
+	root := readTransferListing(t, a, "")
+	if len(root.Files) != 1 || root.Files[0].ChildCount == nil || *root.Files[0].ChildCount != 3 {
+		t.Fatal("expected three direct children", root.Files)
+	}
+	children := readTransferListing(t, a, "parent=parent")
+	for _, n := range children.Files {
+		want, folder := map[string]int{"empty": 0, "nested": 1}[n.ID]
+		if folder != (n.ChildCount != nil) || (folder && *n.ChildCount != want) {
+			t.Fatal("incorrect count", n)
+		}
+	}
+	if len(children.Files) != 3 || len(f.calls) != 0 {
+		t.Fatal("unexpected listing or provider access", children.Files, f.calls)
+	}
+}
+
 func TestFolderPreviewsUseOnlyAvailableLocalVideosAndPersistSetting(t *testing.T) {
 	a, f := testApp(t)
 	sessionForTest(t, a)

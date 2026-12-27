@@ -1,59 +1,523 @@
-import { Landscape } from './Landscape'
-import { BackupImport, UpdatePanel } from './Maintenance'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
-import { Film, AlertCircle, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronDown, Clock3, Cloud, Download, ExternalLink, FileText, Folder, HardDrive, History, KeyRound, Link2, LoaderCircle, LockKeyhole, Plus, RefreshCw, RotateCcw, Server, Settings2, ShieldCheck, ShieldQuestion, Trash2, UsersRound, Wifi, X } from 'lucide-react'
-import { api, bytes, date, downloadBackup, stateLabels } from './api'
-import type { Account, FileNode, FilesResult, Job, Summary } from './api'
-import { BackupNote, Confirm, EmptyState, ErrorState, FileIcon, Loading, Modal, Status } from './components'
+import {
+  AlertCircle,
+  ArrowRight,
+  ArrowUpRight,
+  ChevronDown,
+  Clock3,
+  Cloud,
+  FileText,
+  KeyRound,
+  LoaderCircle,
+  LockKeyhole,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  ShieldQuestion,
+} from 'lucide-react'
+import { api, bytes, dateTime } from './api'
+import type { Account, FilesResult, Job, Summary } from './api'
+import { Confirm, EmptyState, ErrorState, FileIcon, Loading, Modal, Status } from './components'
+import { TaskDetail } from './TaskDetail'
 import { RecoveryDialog } from './dialogs'
 import { AccountVerifyButton, accountIssue, useAccounts } from './AccountHealth'
 import { AccountVerification } from './AccountVerification'
-export { TaskDetail } from './TaskDetail'
 
-function PageHeading({title,description,children}:{title:string;description:string;children?:React.ReactNode}){return <div className="page-heading"><div className="heading-copy"><h1>{title}</h1><p>{description}</p></div><div className="heading-actions">{children}</div></div>}
-export function AccountsPage(){
-  const client=useQueryClient();const navigate=useNavigate();const q=useAccounts();const [form,setForm]=useState<Account|null|false>(false);const [name,setName]=useState('');const [username,setUsername]=useState('');const [password,setPassword]=useState('');const [token,setToken]=useState('');const [accessToken,setAccessToken]=useState('');const [device,setDevice]=useState('');const [captcha,setCaptcha]=useState('');const [method,setMethod]=useState('password');const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [switchTo,setSwitchTo]=useState<Account|null>(null);
-  function edit(account:Account|null){setForm(account);setName(account?.name||'');setUsername('');setPassword('');setToken('');setAccessToken('');setDevice('');setCaptcha('');setError('');setMethod('password')}
-  async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{await api(form?`/accounts/${form.id}`:'/accounts',{name,username:method==='password'?username:'',password:method==='password'?password:'',refresh_token:method==='token'?token:'',access_token:method==='token'?accessToken:'',device_id:device,captcha_token:captcha},form?'PATCH':'POST');toast.success(form?'账号信息已更新':'账号已添加，正在验证连接');setForm(false);client.invalidateQueries({queryKey:['accounts']});client.invalidateQueries({queryKey:['jobs']})}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
-  async function activate(){if(!switchTo)return;setBusy(true);try{await api(`/accounts/${switchTo.id}/activate`,{});toast.success('已切换账号。需要的资源可在恢复中心手动恢复。');setSwitchTo(null);client.invalidateQueries()}catch(e){toast.error((e as Error).message)}finally{setBusy(false)}}
-  return <div className="scroll-page"><PageHeading title="账号管理" description="连接 PikPak 账号，查看容量和连接状态。"><button className="button primary" onClick={()=>edit(null)}><Plus size={17}/>添加账号</button></PageHeading><div className="page-notice"><ShieldCheck size={18}/><span>同一时间仅使用一个账号。切换后保留本地目录，恢复需要手动确认。</span><button onClick={()=>navigate('/recovery')}>前往恢复中心<ArrowRight size={14}/></button></div>{q.isLoading?<Loading/>:q.error?<ErrorState error={q.error}/>:!q.data?.accounts.length?<EmptyState icon={Cloud} title="给收藏连接一个云端空间" description="添加 PikPak 账号后，我们会为你创建一个专用文件夹。"><button className="button primary" onClick={()=>edit(null)}><Plus size={17}/>连接第一个账号</button></EmptyState>:<div className="account-grid">{q.data.accounts.map((account,index)=>{const active=account.id===q.data.active_id;const issue=accountIssue(account);return <motion.article key={account.id} className={`account-card ${active?'current':''} ${issue?'has-issue':''}`} initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} transition={{delay:Math.min(index*.04,.2)}}><div className="account-card-top"><span className={`account-avatar tone-${index%4}`}>{account.name.slice(0,1).toUpperCase()}</span><div><h2>{account.name}</h2><span className="account-identity">{account.identity?'PikPak · '+account.identity.slice(0,10)+'…':'等待身份验证'}</span></div>{active&&<span className="current-badge"><i/>当前账号</span>}</div><div className="account-capacity"><span>{issue?'上次读取的云端容量':'云端存储'}</span><strong>{bytes(account.quota_used)}<small> / {bytes(account.quota_limit)}</small></strong><div className="storage-meter"><i style={{width:`${account.quota_limit?Math.min(account.quota_used/account.quota_limit*100,100):0}%`}}/></div>{issue&&<small className="capacity-stale">账号异常，容量暂未核实</small>}</div><div className="account-meta"><Status state={issue?.state||account.status}/><span><LockKeyhole size={13}/>凭据已加密</span></div>{issue&&<div className="account-error"><AlertCircle size={16}/><div><p>{account.error||issue.title}</p><p className="account-guidance">{issue.guidance}</p></div></div>}{account.status==='verification_required'&&<AccountVerification account={account} onEdit={()=>edit(account)}/>}<div className="account-card-actions"><button className="text-button" onClick={()=>edit(account)}><KeyRound size={14}/>更新凭据</button><AccountVerifyButton account={account} compact/>{active?<button className="button secondary" onClick={()=>navigate('/recovery')}>管理恢复<ArrowRight size={14}/></button>:<button className="button primary" disabled={account.status!=='ready'} onClick={()=>setSwitchTo(account)}>切换到此账号</button>}</div></motion.article>})}<button className="add-account-card" onClick={()=>edit(null)}><span><Plus size={24}/></span><strong>添加另一个账号</strong><small>连接新的 PikPak 云端空间</small></button></div>}<div className="account-help"><span><Cloud size={22}/></span><div><strong>资源库的管理范围</strong><p>只管理通过本程序添加的资源。直接上传到 PikPak 的其他文件不会加入资源库。</p></div></div>
-    <Modal open={form!==false} onClose={()=>setForm(false)} title={form?'更新账号凭据':'连接 PikPak 账号'} subtitle="账号仅用于云端存储，站点登录密码独立管理。"><form onSubmit={submit}><div className="modal-body form-stack"><label>账号名称<input value={name} onChange={e=>setName(e.target.value)} placeholder="例如：我的主账号" required maxLength={100}/></label><div className="segmented"><button type="button" className={method==='password'?'active':''} onClick={()=>setMethod('password')}>账号密码</button><button type="button" className={method==='token'?'active':''} onClick={()=>setMethod('token')}>导入令牌</button></div>{method==='password'?<><label>PikPak 邮箱 / 手机号<input value={username} onChange={e=>setUsername(e.target.value)} placeholder="账号" autoComplete="off" required={!form}/></label><label>PikPak 密码<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" required={!form}/></label></>:<><label>Refresh Token<textarea value={token} onChange={e=>setToken(e.target.value)} rows={3} autoComplete="off" placeholder="粘贴可续期令牌"/></label><label>Access Token <span className="muted">（可选）</span><textarea value={accessToken} onChange={e=>setAccessToken(e.target.value)} rows={2} autoComplete="off"/></label></>}<details className="advanced-settings"><summary>设备与验证信息 <ChevronDown size={14}/></summary><label>Device ID<input value={device} onChange={e=>setDevice(e.target.value)} autoComplete="off" placeholder="令牌对应的设备 ID（如有）"/></label><label>Captcha Token<input value={captcha} onChange={e=>setCaptcha(e.target.value)} autoComplete="off" placeholder="手动完成验证后填写（如需要）"/></label></details>{error&&<div className="inline-error" role="alert">{error}</div>}</div><div className="modal-actions"><button type="button" className="button secondary" onClick={()=>setForm(false)}>取消</button><button className="button primary" disabled={busy}>{busy?<LoaderCircle size={16} className="spin"/>:<Cloud size={17}/>} {form?'保存凭据':'连接账号'}</button></div></form></Modal>
-    <Confirm open={!!switchTo} onClose={()=>setSwitchTo(null)} title="切换云端账号？" label="确认切换" busy={busy} confirm={activate}><p>切换到 <strong>{switchTo?.name}</strong>。旧账号的本地任务将暂停，本地目录、收藏和来源保持保留。</p><p className="muted">切换后不会自动恢复资源，请到恢复中心选择范围并开始恢复。</p></Confirm>
-  </div>
+export function AccountsPage() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const q = useAccounts()
+  const [form, setForm] = useState<Account | null | false>(false)
+  const [name, setName] = useState('')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [token, setToken] = useState('')
+  const [accessToken, setAccessToken] = useState('')
+  const [device, setDevice] = useState('')
+  const [captcha, setCaptcha] = useState('')
+  const [method, setMethod] = useState('password')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [switchTo, setSwitchTo] = useState<Account | null>(null)
+  function edit(account: Account | null) {
+    setForm(account)
+    setName(account?.name || '')
+    setUsername('')
+    setPassword('')
+    setToken('')
+    setAccessToken('')
+    setDevice('')
+    setCaptcha('')
+    setError('')
+    setMethod('password')
+  }
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api(
+        form ? `/accounts/${form.id}` : '/accounts',
+        {
+          name,
+          username: method === 'password' ? username : '',
+          password: method === 'password' ? password : '',
+          refresh_token: method === 'token' ? token : '',
+          access_token: method === 'token' ? accessToken : '',
+          device_id: device,
+          captcha_token: captcha,
+        },
+        form ? 'PATCH' : 'POST',
+      )
+      toast.success(form ? '账号信息已更新' : '账号已添加，正在验证连接')
+      setForm(false)
+      client.invalidateQueries({ queryKey: ['accounts'] })
+      client.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function activate() {
+    if (!switchTo) return
+    setBusy(true)
+    try {
+      await api(`/accounts/${switchTo.id}/activate`, {})
+      toast.success('已切换账号')
+      setSwitchTo(null)
+      client.invalidateQueries()
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const accounts = q.data?.accounts || []
+  const ready = accounts.filter((account) => !accountIssue(account)).length
+  return (
+    <div className="scroll-page">
+      <div className="section-toolbar">
+        <div className="counter-line">
+          <span>
+            账号 <b>{accounts.length}</b>
+          </span>
+          <span>
+            可用 <b>{ready}</b>
+          </span>
+          <span>
+            需处理 <b>{accounts.length - ready}</b>
+          </span>
+        </div>
+        <button className="button primary" onClick={() => edit(null)}>
+          <Plus size={17} />
+          添加账号
+        </button>
+      </div>
+      {q.isLoading ? (
+        <Loading />
+      ) : q.error ? (
+        <ErrorState error={q.error} />
+      ) : !q.data?.accounts.length ? (
+        <EmptyState icon={Cloud} title="尚未连接 PikPak 账号">
+          <button className="button primary" onClick={() => edit(null)}>
+            <Plus size={17} />
+            连接第一个账号
+          </button>
+        </EmptyState>
+      ) : (
+        <div className="account-grid">
+          {q.data.accounts.map((account, index) => {
+            const active = account.id === q.data.active_id
+            const issue = accountIssue(account)
+            return (
+              <motion.article
+                key={account.id}
+                className={`account-card ${active ? 'current' : ''} ${issue ? 'has-issue' : ''}`}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: Math.min(index * 0.04, 0.2) }}
+              >
+                <div className="account-card-top">
+                  <span className={`account-avatar tone-${index % 4}`}>{account.name.slice(0, 1).toUpperCase()}</span>
+                  <div>
+                    <h2>{account.name}</h2>
+                    <span className="account-identity">
+                      {account.identity ? 'PikPak · ' + account.identity.slice(0, 10) + '…' : '等待身份验证'}
+                    </span>
+                  </div>
+                  {active && (
+                    <span className="current-badge">
+                      <i />
+                      当前账号
+                    </span>
+                  )}
+                </div>
+                <div className="account-capacity">
+                  <span>{issue ? '上次读取的云端容量' : '云端存储'}</span>
+                  <strong>
+                    {bytes(account.quota_used)}
+                    <small> / {bytes(account.quota_limit)}</small>
+                  </strong>
+                  <div className="storage-meter">
+                    <i
+                      style={{
+                        width: `${account.quota_limit ? Math.min((account.quota_used / account.quota_limit) * 100, 100) : 0}%`,
+                      }}
+                    />
+                  </div>
+                  {issue && <small className="capacity-stale">账号异常，容量暂未核实</small>}
+                </div>
+                <div className="account-meta">
+                  <Status state={issue?.state || account.status} />
+                  <span>
+                    <LockKeyhole size={13} />
+                    凭据已加密
+                  </span>
+                </div>
+                {issue && (
+                  <div className="account-error">
+                    <AlertCircle size={16} />
+                    <div>
+                      <p>{account.error || issue.title}</p>
+                      <p className="account-guidance">{issue.guidance}</p>
+                    </div>
+                  </div>
+                )}
+                {account.status === 'verification_required' && (
+                  <AccountVerification account={account} onEdit={() => edit(account)} />
+                )}
+                <div className="account-card-actions">
+                  <button className="text-button" onClick={() => edit(account)}>
+                    <KeyRound size={14} />
+                    更新凭据
+                  </button>
+                  <AccountVerifyButton account={account} compact />
+                  {active ? (
+                    <button className="button secondary" onClick={() => navigate('/recovery')}>
+                      管理恢复
+                      <ArrowRight size={14} />
+                    </button>
+                  ) : (
+                    <button
+                      className="button primary"
+                      disabled={account.status !== 'ready'}
+                      onClick={() => setSwitchTo(account)}
+                    >
+                      切换到此账号
+                    </button>
+                  )}
+                </div>
+              </motion.article>
+            )
+          })}
+        </div>
+      )}
+      <Modal
+        open={form !== false}
+        onClose={() => setForm(false)}
+        title={form ? '更新账号凭据' : '连接 PikPak 账号'}
+        subtitle="账号仅用于云端存储，站点登录密码独立管理。"
+      >
+        <form onSubmit={submit}>
+          <div className="modal-body form-stack">
+            <label>
+              账号名称
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：我的主账号"
+                required
+                maxLength={100}
+              />
+            </label>
+            <div className="segmented">
+              <button type="button" className={method === 'password' ? 'active' : ''} onClick={() => setMethod('password')}>
+                账号密码
+              </button>
+              <button type="button" className={method === 'token' ? 'active' : ''} onClick={() => setMethod('token')}>
+                导入令牌
+              </button>
+            </div>
+            {method === 'password' ? (
+              <>
+                <label>
+                  PikPak 邮箱 / 手机号
+                  <input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="账号"
+                    autoComplete="off"
+                    required={!form}
+                  />
+                </label>
+                <label>
+                  PikPak 密码
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                    required={!form}
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label>
+                  Refresh Token
+                  <textarea
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    rows={3}
+                    autoComplete="off"
+                    placeholder="粘贴可续期令牌"
+                  />
+                </label>
+                <label>
+                  Access Token <span className="muted">（可选）</span>
+                  <textarea
+                    value={accessToken}
+                    onChange={(e) => setAccessToken(e.target.value)}
+                    rows={2}
+                    autoComplete="off"
+                  />
+                </label>
+              </>
+            )}
+            <details className="advanced-settings">
+              <summary>
+                设备与验证信息 <ChevronDown size={14} />
+              </summary>
+              <label>
+                Device ID
+                <input
+                  value={device}
+                  onChange={(e) => setDevice(e.target.value)}
+                  autoComplete="off"
+                  placeholder="令牌对应的设备 ID（如有）"
+                />
+              </label>
+              <label>
+                Captcha Token
+                <input
+                  value={captcha}
+                  onChange={(e) => setCaptcha(e.target.value)}
+                  autoComplete="off"
+                  placeholder="手动完成验证后填写（如需要）"
+                />
+              </label>
+            </details>
+            {error && (
+              <div className="inline-error" role="alert">
+                {error}
+              </div>
+            )}
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="button secondary" onClick={() => setForm(false)}>
+              取消
+            </button>
+            <button className="button primary" disabled={busy}>
+              {busy ? <LoaderCircle size={16} className="spin" /> : <Cloud size={17} />} {form ? '保存凭据' : '连接账号'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Confirm
+        open={!!switchTo}
+        onClose={() => setSwitchTo(null)}
+        title="切换云端账号？"
+        label="确认切换"
+        busy={busy}
+        confirm={activate}
+      >
+        <p>
+          切换到 <strong>{switchTo?.name}</strong>。旧账号的本地任务将暂停，本地目录、收藏和来源会保留。
+        </p>
+        <p className="muted">切换后会检查专用目录。请在恢复中心核对缺失项。</p>
+      </Confirm>
+    </div>
+  )
 }
 
 export { TasksPage } from './TasksPage'
 
-export function RecoveryPage(){
-  const client=useQueryClient();const navigate=useNavigate();const [page,setPage]=useState(0);const [selected,setSelected]=useState<string[]>([]);const [recover,setRecover]=useState<string[]|null>(null);const [scanning,setScanning]=useState(false);const summary=useQuery({queryKey:['summary'],queryFn:()=>api<Summary>('/summary')});const q=useQuery({queryKey:['files','recovery',page],queryFn:()=>api<FilesResult>(`/files?view=missing&limit=100&page=${page}`)});
-  async function scan(){setScanning(true);try{await api('/scans',{});toast.success('检查任务已创建，可在传输任务中查看进度');client.invalidateQueries({queryKey:['jobs']})}catch(e){toast.error((e as Error).message)}finally{setScanning(false)}}
-  return <div className="scroll-page"><PageHeading title="恢复中心" description="核对本地记录和云端文件，按需恢复缺失的资源。"><button className="button secondary" disabled={scanning} onClick={scan}><RefreshCw size={16} className={scanning?'spin':''}/>检查远端</button><button className="button primary" onClick={()=>setRecover([])} disabled={!summary.data?.active_account}><RotateCcw size={16}/>恢复全部缺失</button></PageHeading>
-    <div className="recovery-hero">
-      <Landscape/>
-      <div><h2>先检查，再恢复</h2>
-        <p>检查只核对资源库已有的记录。确认缺失后，可按原始来源和目录恢复。</p>
-        <button onClick={()=>navigate('/tasks')}>查看检查进度<ArrowUpRight size={15}/></button>
-        <button onClick={()=>navigate('/accounts')}>管理云端账号<ArrowUpRight size={15}/></button>
-      </div>
-    </div>
-    <div className="recovery-stats"><div><span>本地资源记录</span><strong>{summary.data?.count||0}<small>项</small></strong><FileText size={22}/></div><div><span>待处理资源</span><strong>{q.data?.total||0}<small>项</small></strong><ShieldQuestion size={23}/></div><div><span>最近完整检查</span><strong className="date-stat">{summary.data?.last_scan?date(Number(summary.data.last_scan)):'尚未检查'}</strong><Clock3 size={22}/></div></div><section className="recovery-table"><div className="section-head"><h2>资源可用性<span>{q.data?.total||0}</span></h2>{selected.length>0&&<button className="button primary small" onClick={()=>setRecover(selected)}><RotateCcw size={15}/>恢复所选 {selected.length} 项</button>}</div>{q.isLoading?<Loading/>:q.error?<ErrorState error={q.error}/>:!q.data?.files.length?<EmptyState icon={ShieldCheck} title="目前没有待处理的资源" description="定期检查会发现远端变化。你也可以随时手动检查。"/>:<><div className="recovery-list">{q.data.files.map(file=><div className="recovery-item" key={file.id}><input type="checkbox" aria-label={`选择恢复 ${file.name}`} checked={selected.includes(file.id)} onChange={()=>setSelected(s=>s.includes(file.id)?s.filter(id=>id!==file.id):[...s,file.id])}/><FileIcon file={file}/><span className="recovery-filename"><strong>{file.name}</strong><small>{file.kind==='folder'?'文件夹':bytes(file.size)} · {file.transfer?'已有原任务':file.source_id?'已保存来源':'目录记录'}</small></span><Status state={file.transfer?.state||file.state}/><button className="text-button" onClick={()=>setRecover([file.id])}>{file.transfer?'处理原任务':'核对恢复'}<ArrowRight size={14}/></button></div>)}</div>{q.data.total>100&&<div className="pagination"><button disabled={!page} onClick={()=>setPage(page-1)}>上一页</button><span>第 {page+1} 页</span><button disabled={(page+1)*100>=q.data.total} onClick={()=>setPage(page+1)}>下一页</button></div>}</>}</section><div className="recovery-limits"><AlertCircle size={17}/><p>本地只保存路径、来源和文件指纹。若云端副本和原始来源都不可用，恢复可能失败。可以补充来源后重试。</p></div><RecoveryDialog ids={recover} onClose={()=>setRecover(null)}/></div>
-}
+const pageSize = 100
 
-type Settings={folder_previews:boolean;scan_minutes:number;proxy_default:boolean;instance:string;version:string;root_path:string;root_path_applied:string;root_job:Job|null;active_account:string}
-export function SettingsPage(){
-  const q=useQuery({queryKey:['settings'],queryFn:()=>api<Settings>('/settings'),refetchInterval:3000});if(q.isLoading)return <Loading/>;if(q.error)return <ErrorState error={q.error}/>;return <SettingsForm settings={q.data!}/>
-}
-function SettingsForm({settings}:{settings:Settings}){
-  const client=useQueryClient();const [folderPreviews,setFolderPreviews]=useState(settings.folder_previews);const [rootPath,setRootPath]=useState(settings.root_path);const [minutes,setMinutes]=useState(settings.scan_minutes);const [proxy,setProxy]=useState(settings.proxy_default);const [busy,setBusy]=useState(false);const [backing,setBacking]=useState(false);const [current,setCurrent]=useState('');const [password,setPassword]=useState('');
-  async function save(e:React.FormEvent){e.preventDefault();setBusy(true);try{const result=await api<{job:Job|null}>('/settings',{scan_minutes:minutes,proxy_default:proxy,folder_previews:folderPreviews,current_password:current,new_password:password,root_path:rootPath},'PATCH');toast.success(result.job?'设置已保存，正在调整专用目录':'设置已保存');client.invalidateQueries({queryKey:['jobs']});setCurrent('');setPassword('');client.invalidateQueries({queryKey:['settings']});client.invalidateQueries({queryKey:['files']})}catch(e){toast.error((e as Error).message)}finally{setBusy(false)}}
-  async function backup(){setBacking(true);try{await downloadBackup();toast.success('完整备份已下载，请妥善保存')}catch(e){toast.error((e as Error).message)}finally{setBacking(false)}}
-  return <div className="scroll-page settings-page"><PageHeading title="设置" description="管理保存位置、播放偏好、备份和访问密码。"/><nav className="settings-nav" aria-label="设置分区">
-      {['保存位置','浏览外观','检查与恢复','播放与下载','本地备份','访问密码'].map((name,index)=>
-        <button key={name} onClick={()=>document.getElementById('setting-'+index)?.scrollIntoView({block:'start'})}>{name}</button>)}
-    </nav>
-    <form onSubmit={save}><section id="setting-0" className="settings-section root-path-settings"><div className="settings-title"><span className="settings-icon blue"><Folder size={22}/></span><div><h2>云端保存位置</h2><p>把专用目录放在你习惯的位置，所有账号使用同一路径规则。</p></div></div><div className="root-path-body"><label className="root-path-label" htmlFor="root-path">专用目录路径</label><div className="root-path-input"><Folder size={18}/><input id="root-path" value={rootPath} onChange={e=>setRootPath(e.target.value)} placeholder="My Pack/PikPakVault" required maxLength={1024}/></div><div className="root-path-help"><p>从 PikPak 的「全部文件」开始，以 / 分隔。例如 My Pack/PikPakVault 或 My Pack/资料/收藏。</p><button type="button" className="text-button" onClick={()=>setRootPath('My Pack/PikPakVault')}>恢复默认路径</button></div><p className="root-path-note">保存后会移动当前账号的专用目录，保留文件、收藏和来源。其他账号切换时应用新路径。移动时遇到重名项目会暂停，避免覆盖。</p>{settings.active_account&&<div className="root-path-state" role="status"><span>{settings.root_path_applied===settings.root_path?'当前账号已应用':'当前账号待应用'}<strong>{settings.root_path}</strong></span>{settings.root_job&&<Status state={settings.root_job.state}/>}<a href="/tasks" className="text-button">查看任务<ArrowRight size={14}/></a></div>}{settings.root_job?.message&&<p className="root-path-error" role="alert">{settings.root_job.message}</p>}</div></section><section id="setting-1" className="settings-section"><div className="settings-title"><span className="settings-icon blue"><Film size={22}/></span><div><h2>浏览外观</h2><p>选择文件夹在资源库中的展示方式。</p></div></div><div className="setting-row folder-preview-setting"><div><strong id="folder-preview-label">文件夹视频预览</strong><p id="folder-preview-help">在网格中的文件夹上展示内部视频的封面，最多 3 张。没有可用封面时显示普通图标。</p><small>按需加载缩略图，不下载视频。默认关闭。</small></div><button type="button" role="switch" aria-checked={folderPreviews} aria-labelledby="folder-preview-label" aria-describedby="folder-preview-help" className={`setting-switch ${folderPreviews?'enabled':''}`} onClick={()=>setFolderPreviews(!folderPreviews)}><span/></button></div></section><section id="setting-2" className="settings-section"><div className="settings-title"><span className="settings-icon mint"><ShieldCheck size={22}/></span><div><h2>检查与恢复</h2><p>自动检查可用性，恢复始终由你手动发起。</p></div></div><div className="setting-row"><div><strong>定期检查远端文件</strong><p>检查不会自动恢复或切换账号。已完成任务的空暂存目录会单独整理，有文件的目录保留。</p></div><select aria-label="检查间隔" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[0,5,15,30,60,180,360,1440].map(v=><option key={v} value={v}>{v===0?'关闭自动检查':v<60?`每 ${v} 分钟`:`每 ${v/60} 小时`}</option>)}{![0,5,15,30,60,180,360,1440].includes(minutes)&&<option value={minutes}>每 {minutes} 分钟</option>}</select></div></section><section id="setting-3" className="settings-section"><div className="settings-title"><span className="settings-icon blue"><Wifi size={22}/></span><div><h2>播放与下载</h2><p>为日常浏览选择默认的传输方式。</p></div></div><div className="delivery-options"><button type="button" className={!proxy?'selected':''} onClick={()=>setProxy(false)}><Wifi size={23}/><strong>浏览器直连</strong><p>直接从 PikPak 获取内容，节省服务器流量。</p>{!proxy&&<CheckCircle2 size={17}/>}</button><button type="button" className={proxy?'selected':''} onClick={()=>setProxy(true)}><Server size={23}/><strong>服务器中转</strong><p>通过你的服务器获取内容，服务器承担文件流量。</p>{proxy&&<CheckCircle2 size={17}/>}</button></div></section><section id="setting-4" className="settings-section"><div className="settings-title"><span className="settings-icon lavender"><HardDrive size={22}/></span><div><h2>本地备份</h2><p>将目录和恢复资料，留一份在你手中。</p></div></div><div className="setting-row"><div><strong>完整备份</strong><p>包含所有账号认证信息、数据库与解密密钥，以及目录、来源、任务、收藏和播放记录。请妥善保管。</p></div><button type="button" className="button secondary" disabled={backing} onClick={backup}>{backing?<LoaderCircle className="spin" size={16}/>:<Download size={16}/>}下载完整备份</button></div><div className="setting-row backup-import-row"><div><strong>迁移与恢复</strong><p>校验备份后，确认替换全部数据；自动保留导入前备份。</p></div><BackupImport/></div><div className="setting-row"><div><strong>来源清单</strong><p>导出目录与原始链接，便于查阅；不包含账号凭据和提取码。</p></div><a className="button secondary" href="/api/v1/export"><FileText size={16}/>导出 JSON</a></div></section><section id="setting-5" className="settings-section"><div className="settings-title"><span className="settings-icon peach"><LockKeyhole size={22}/></span><div><h2>访问密码</h2><p>修改后会退出其他设备的登录。</p></div></div><div className="password-fields"><label>当前密码<input type="password" autoComplete="current-password" value={current} onChange={e=>setCurrent(e.target.value)} placeholder="需要修改密码时填写"/></label><label>新密码<input type="password" autoComplete="new-password" minLength={10} maxLength={256} value={password} onChange={e=>setPassword(e.target.value)} placeholder="至少 10 位字符"/></label></div></section><UpdatePanel/><div className="settings-save"><span>PikPak Vault <strong>v{settings.version}</strong></span><button className="button primary" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<Check size={16}/>}保存设置</button></div></form></div>
+export function RecoveryPage() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<string[]>([])
+  const [recover, setRecover] = useState<string[] | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const [detail, setDetail] = useState<string | null>(null)
+  const summary = useQuery({ queryKey: ['summary'], queryFn: () => api<Summary>('/summary') })
+  const account = summary.data?.active_account
+  const q = useQuery({
+    queryKey: ['files', 'recovery', account, page],
+    queryFn: () => api<FilesResult>(`/files?view=missing&limit=${pageSize}&page=${page}`),
+    enabled: !!summary.data,
+  })
+  const files = q.data?.files ?? []
+  const total = q.data?.total ?? summary.data?.missing
+  const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
+  const chosen = files.filter((file) => selected.includes(file.id)).map((file) => file.id)
+  const all = files.length > 0 && files.length === chosen.length
+
+  function changePage(index: number) {
+    setPage(index)
+    setSelected([])
+  }
+
+  useEffect(() => {
+    if (total !== undefined && page >= pages) changePage(pages - 1)
+  }, [page, pages, total])
+
+  async function scan() {
+    setScanning(true)
+    try {
+      const job = await api<Job>('/scans', {})
+      setDetail(job.id)
+      void client.invalidateQueries({ queryKey: ['jobs'] })
+      void client.invalidateQueries({ queryKey: ['summary'] })
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setScanning(false)
+    }
+  }
+
+  return (
+    <div className="scroll-page recovery-page">
+      <div className="section-toolbar">
+        <button className="text-button" onClick={() => navigate('/tasks')}>
+          查看传输任务
+          <ArrowUpRight size={15} />
+        </button>
+        <div className="heading-actions">
+          <button className="button secondary" disabled={!account || scanning} onClick={scan}>
+            <RefreshCw size={16} className={scanning ? 'spin' : ''} />
+            检查远端
+          </button>
+          <button className="button primary" onClick={() => setRecover([])} disabled={!account || !total}>
+            <RotateCcw size={16} />
+            恢复全部缺失
+          </button>
+        </div>
+      </div>
+      <div className="recovery-stats">
+        <div>
+          <span>本地资源记录</span>
+          <strong>{summary.data?.count ?? '—'}</strong>
+          <FileText size={22} />
+        </div>
+        <div>
+          <span>待处理资源</span>
+          <strong>{total ?? '—'}</strong>
+          <ShieldQuestion size={23} />
+        </div>
+        <div>
+          <span>全站最近检查</span>
+          <strong className="date-stat">
+            {summary.data?.last_scan ? dateTime(Number(summary.data.last_scan)) : '尚无记录'}
+          </strong>
+          <Clock3 size={22} />
+        </div>
+      </div>
+      <section className="recovery-table">
+        <div className="section-head">
+          <h2>
+            {!!files.length && (
+              <input
+                type="checkbox"
+                aria-label="选择本页待处理资源"
+                checked={all}
+                ref={(box) => {
+                  if (box) box.indeterminate = !all && chosen.length > 0
+                }}
+                onChange={() => setSelected(all ? [] : files.map((file) => file.id))}
+              />
+            )}
+            待处理列表
+          </h2>
+          {!!chosen.length && (
+            <button className="button primary small" onClick={() => setRecover(chosen)}>
+              <RotateCcw size={15} />
+              恢复所选 {chosen.length} 项
+            </button>
+          )}
+        </div>
+        {summary.isLoading || q.isLoading ? (
+          <Loading />
+        ) : summary.error || q.error ? (
+          <ErrorState error={summary.error || q.error} />
+        ) : !account ? (
+          <EmptyState icon={Cloud} title="尚未连接账号">
+            <button className="button primary" onClick={() => navigate('/accounts')}>
+              连接账号
+            </button>
+          </EmptyState>
+        ) : !files.length ? (
+          <EmptyState icon={ShieldCheck} title="目前没有待处理的资源" />
+        ) : (
+          <div className="recovery-list">
+            {files.map((file) => (
+              <div className="recovery-item" key={file.id}>
+                <input
+                  type="checkbox"
+                  aria-label={`选择恢复 ${file.name}`}
+                  checked={chosen.includes(file.id)}
+                  onChange={() =>
+                    setSelected(chosen.includes(file.id) ? chosen.filter((id) => id !== file.id) : [...chosen, file.id])
+                  }
+                />
+                <FileIcon file={file} />
+                <span className="recovery-filename">
+                  <strong title={file.name}>{file.name}</strong>
+                  <small>
+                    {file.kind === 'folder' ? '文件夹' : bytes(file.size)} ·{' '}
+                    {file.transfer
+                      ? '已有原任务'
+                      : file.source_id
+                        ? '已保存来源'
+                        : file.kind === 'folder'
+                          ? '目录记录'
+                          : '无来源'}
+                  </small>
+                </span>
+                <span className="checked-time">{file.checked ? `核对于 ${dateTime(file.checked)}` : '尚未核对'}</span>
+                <Status state={file.transfer?.state || file.state} />
+                <button className="text-button" onClick={() => setRecover([file.id])}>
+                  {file.transfer ? '处理原任务' : '核对恢复'}
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {pages > 1 && (
+          <div className="pagination">
+            <button disabled={!page} onClick={() => changePage(page - 1)}>
+              上一页
+            </button>
+            <span>
+              第 {page + 1} / {pages} 页
+            </span>
+            <button disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>
+              下一页
+            </button>
+          </div>
+        )}
+      </section>
+      <RecoveryDialog ids={recover} onClose={() => setRecover(null)} />
+      {detail && <TaskDetail jobID={detail} onClose={() => setDetail(null)} />}
+    </div>
+  )
 }

@@ -16,7 +16,8 @@ import { AccountVerificationReturn } from './AccountVerification'
 import { discardAccountVerificationReturn } from './verificationReturn'
 import { ImportDialog } from './dialogs'
 import { BackupImport, ImportReviewBanner } from './Maintenance'
-import { AccountsPage, TasksPage, RecoveryPage, SettingsPage } from './pages'
+import { SettingsPage, type Preferences } from './SettingsPage'
+import { AccountsPage, TasksPage, RecoveryPage } from './pages'
 
 const navigation=[{path:'/files',label:'我的文件',icon:FolderClosed},{path:'/recent',label:'最近使用',icon:Clock3},{path:'/favorites',label:'我的收藏',icon:Star}]
 const categories=[{path:'/video',label:'视频',icon:Film,color:'purple'},{path:'/image',label:'图片',icon:Image,color:'rose'},{path:'/audio',label:'音频',icon:Music2,color:'amber'},{path:'/documents',label:'文档与其他',icon:FileText,color:'blue'}]
@@ -42,7 +43,7 @@ function Login({configured,onLogin}:{configured:boolean;onLogin:()=>void}){
       <section className="login-intro">
         <Landscape/>
         <Logo/>
-        <div className="lakeside-caption"><h1>我的云端收藏</h1><p>在一个地方，整理文件、管理传输和找回收藏。</p></div>
+        <div className="lakeside-caption"><h1>我的云端收藏</h1></div>
       </section>
       <section className="login-panel">
         {location.pathname==='/account-verification'&&<div className="verification-login-notice" role="status">
@@ -50,7 +51,6 @@ function Login({configured,onLogin}:{configured:boolean;onLogin:()=>void}){
         </div>}
         <span className="login-lock"><LockKeyhole size={23}/></span>
         <h2>{configured?'欢迎回来':'创建你的资源库'}</h2>
-        <p>{configured?'输入管理员密码，继续访问你的私人资源库。':'先为这个空间设置一个管理员密码。'}</p>
         <form onSubmit={submit}>
           {!configured&&<div>
             <label htmlFor="setup-code">初始化代码</label>
@@ -86,6 +86,14 @@ function Workspace(){
   const client=useQueryClient();const location=useLocation();const navigate=useNavigate();const [menu,setMenu]=useState(false);const [importOpen,setImportOpen]=useState(false);const [importParent,setImportParent]=useState('root');
   const [compact,setCompact]=useState(()=>localStorage.getItem('vault-sidebar')==='compact')
   const accounts=useAccounts();
+  const [preferences, setPreferences] = useState<Partial<Preferences>>({})
+  const unsaved = Object.keys(preferences).length > 0
+  useEffect(() => {
+    if (!unsaved) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsaved])
   const summary=useQuery({queryKey:['summary'],queryFn:()=>api<Summary>('/summary')});
   const active=accounts.data?.accounts.find(a=>a.id===accounts.data?.active_id);const issue=accountIssue(active);
   useEffect(()=>{const events=new EventSource('/api/v1/events');let timer:ReturnType<typeof setTimeout>|undefined;events.addEventListener('change',()=>{clearTimeout(timer);timer=setTimeout(()=>{client.invalidateQueries({predicate:q=>q.queryKey[0]!=='auth'&&q.queryKey[0]!=='media'&&q.queryKey[0]!=='preview'})},200)});events.addEventListener('unauthorized',()=>window.dispatchEvent(new Event('vault:unauthorized')));events.addEventListener('open',()=>{client.invalidateQueries({queryKey:['accounts']});client.invalidateQueries({queryKey:['jobs']})});events.onerror=()=>{client.invalidateQueries({queryKey:['summary']});client.invalidateQueries({queryKey:['accounts']})};return()=>{clearTimeout(timer);events.close()}},[client]);
@@ -147,7 +155,7 @@ function Workspace(){
         </div>
         <div className="sidebar-foot">
           <NavLink to="/accounts" aria-label="账号管理" title="账号管理"><UsersRound size={18}/><span>账号</span>{issue&&<i className="account-issue-dot" aria-label="账号异常"/>}</NavLink>
-          <NavLink to="/settings" aria-label="设置" title="设置"><Settings2 size={18}/><span>设置</span></NavLink>
+          <NavLink to="/settings" aria-label="设置" title="设置"><Settings2 size={18}/><span>设置</span>{unsaved && <i className="unsaved-dot" title="常用设置尚未保存"/>}</NavLink>
           <IconButton label="退出登录" onClick={logout}><LogOut size={17}/></IconButton>
         </div>
       </div>
@@ -163,7 +171,9 @@ function Workspace(){
     <span className="avatar">{(active?.name||'V').slice(0,1).toUpperCase()}</span>
     <span className="account-name">{accountName}</span><ChevronsUpDown size={14}/>
   </button>
-  const sectionName=tools.find(item=>item.path===path)?.label||(view==='settings'?'设置':'账号管理')
+  const section = tools.find(item => item.path === '/' + view)
+  const SectionIcon = section?.icon ?? (view === 'settings' ? Settings2 : UsersRound)
+  const sectionName = section?.label ?? (view === 'settings' ? '设置' : '账号管理')
   return <div className={`app-shell${compact?' compact-nav':''}`}>
     <aside className="sidebar">{sidebar()}</aside>
     <Modal open={menu} onClose={()=>setMenu(false)} title="我的空间" className="mobile-nav-modal">
@@ -172,8 +182,14 @@ function Workspace(){
     <main className="main-shell">
       <ImportReviewBanner/>
       {!isFileView&&<header className="topbar">
-        <div className="topbar-left">{navigationControl}<NavLink to="/files" className="workspace-name">PikPak Vault</NavLink><span className="workspace-path">/</span>{sectionName}</div>
-        <div className="topbar-right">{accountControl}</div>
+        <div className="topbar-left">
+          {navigationControl}<SectionIcon className="section-symbol" size={21}/><h1>{sectionName}</h1>
+          {view === 'settings' && summary.data?.version && <span className="version-chip">v{summary.data.version}</span>}
+        </div>
+        <div className="topbar-right">
+          {view !== 'tasks' && !!summary.data?.tasks && <NavLink className="live-count" to="/tasks"><i/>{summary.data.tasks} 项进行中</NavLink>}
+          {accountControl}
+        </div>
       </header>}
       <AccountHealthAlert account={active}/>
       <div className="page-area">
@@ -181,8 +197,8 @@ function Workspace(){
           view==='teldrive'?<TelDrivePage/>:
           view==='accounts'?<AccountsPage/>:
           view==='tasks'?<TasksPage/>:
-          view==='recovery'?<RecoveryPage/>:
-          view==='settings'?<SettingsPage/>:
+          view==='recovery'?<RecoveryPage key={accounts.data?.active_id}/>:
+          view==='settings'?<SettingsPage draft={preferences} setDraft={setPreferences}/>:
           <FileBrowser key={view} view={view} onImport={openImport} navigationControl={navigationControl} accountControl={accountControl}/>}
       </div>
     </main>

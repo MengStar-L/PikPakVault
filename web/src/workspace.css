@@ -1,14 +1,14 @@
 /* A pale blue canvas with one white working surface. */
 :root {
   --ink:#1d2945;
-  --text:#41516e;
-  --muted:#687994;
+  --text:#394a65;
+  --muted:#61728e;
   --line:#e6eaf3;
-  --blue:#3d5bed;
+  --blue:#3757dc;
   --blue-hover:#2949d9;
   --wash:#f2f5fc;
   --sidebar:clamp(224px,17.5vw,262px);
-  --gutter:clamp(22px,2.3vw,42px);
+  --gutter:clamp(20px,2vw,36px);
   --ease-out:cubic-bezier(.19,1,.22,1);
   color:var(--ink);
   background:#f0f4fe;
@@ -34,7 +34,7 @@ button:hover>.lucide-arrow-right { translate:3px 0 }
 .brand-vault { color:var(--blue); margin-left:4px; font-weight:500 }
 .brand.small { font-size:19px }
 .app-shell { display:flex; height:100dvh; overflow:hidden; background:linear-gradient(165deg,#f4f7ff,#ebf1ff 70%,#f6f8ff); padding:14px 14px 14px 0 }
-.main-shell { flex:1; min-width:0; display:flex; flex-direction:column; background:#fff; border-radius:24px; box-shadow:0 8px 38px #36559b0a,0 1px 3px #19306d05; border:1px solid #e4eaf8; overflow:hidden }
+.main-shell { flex:1; min-width:0; display:flex; flex-direction:column; background:#fff; border-radius:20px; box-shadow:0 8px 38px #36559b0a,0 1px 3px #19306d05; border:1px solid #e4eaf8; overflow:hidden }
 .page-area { flex:1; min-width:0; min-height:0 }
 .sidebar,.mobile-sidebar {
   --row:clamp(32px,4.15dvh,46px);
@@ -44,7 +44,7 @@ button:hover>.lucide-arrow-right { translate:3px 0 }
 .sidebar-brand,.nav-caption,.nav-group a,.sidebar-foot,.sidebar-foot a,.storage-head { display:flex; align-items:center }
 .sidebar-brand { justify-content:space-between; flex:none; height:clamp(60px,7.4dvh,86px); padding-left:6px }
 .sidebar-brand .icon-button { color:#7788a5; width:28px }
-.nav-caption { justify-content:space-between; color:#7785a0; font-size:12px; letter-spacing:1px; height:clamp(32px,4dvh,42px); padding:0 9px 0 14px }
+.nav-caption { justify-content:space-between; color:#64738d; font-size:12px; letter-spacing:.6px; height:clamp(32px,4dvh,42px); padding:0 9px 0 14px }
 .nav-group+.nav-caption { margin-top:4px }
 .nav-group { display:grid; gap:2px }
 .nav-group a { position:relative; isolation:isolate; gap:13px; padding:0 14px; height:var(--row); border-radius:12px; color:var(--text); font-size:14px; transition:color .2s,background .2s; white-space:nowrap }
@@ -62,6 +62,7 @@ button:hover>.lucide-arrow-right { translate:3px 0 }
 .nav-caption .add-resource { width:26px; height:26px; background:#e4ebff; color:var(--blue); border-radius:8px }
 .nav-caption .add-resource:hover { background:var(--blue); color:white }
 .sidebar-bottom { margin-top:auto; padding-top:11px; flex-shrink:0 }
+.unsaved-dot { width:6px; height:6px; background:#e48231; border-radius:50% }
 .sidebar-foot { min-height:clamp(54px,7dvh,78px); gap:4px; justify-content:space-between; white-space:nowrap }
 .sidebar-foot a { font-size:13px; border-radius:10px; padding:8px; gap:7px; color:var(--text) }
 .storage-card { isolation:isolate; position:relative; overflow:hidden; padding:14px 16px 63px; background:linear-gradient(#dfeaff,#ebf1ff); border-radius:17px; color:#354770 }
@@ -77,9 +78,13 @@ button:hover>.lucide-arrow-right { translate:3px 0 }
 .topbar,.topbar-left,.topbar-right,.account-switch { display:flex; align-items:center }
 .topbar { padding:0 var(--gutter); height:64px; justify-content:space-between; border-bottom:1px solid var(--line); flex:none }
 .topbar-left { gap:12px; font-size:14px; font-weight:500; color:var(--text) }
-.workspace-name { color:var(--muted) }
-.workspace-name:hover { color:var(--blue) }
-.workspace-path { color:#bcc6db }
+.topbar h1 { font-size:21px; font-weight:650; color:var(--ink); margin:0; white-space:nowrap }
+.section-symbol { color:var(--blue) }
+.version-chip { padding:3px 8px; line-height:1.3; background:#edf1ff; border-radius:7px; font:500 12px Outfit; color:#3d5abc }
+.topbar-right { gap:18px; min-width:0 }
+.live-count { display:flex; align-items:center; gap:8px; color:var(--text); font-size:13px }
+.live-count i { background:#0aa884; width:7px; height:7px; border-radius:50%; box-shadow:0 0 0 4px #e2f9f3 }
+.live-count:hover { color:var(--blue) }
 .account-switch { gap:10px; font-size:13px; font-weight:500; max-width:190px; color:var(--text); padding:4px; border-radius:20px; transition:background .2s }
 .account-switch:hover { background:var(--wash) }
 .account-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
@@ -143,7 +148,11 @@ button:hover>.lucide-arrow-right { translate:3px 0 }
   :root { --gutter:16px }
   .topbar { height:57px }
   .topbar-left { gap:8px; margin-left:-6px }
-  .account-switch>svg,.workspace-path,.workspace-name { display:none }
+  .account-switch>svg,.section-symbol,.live-count { display:none }
+  .topbar h1 { font-size:18px }
+  .topbar { gap:10px }
+  .topbar-right .account-switch { min-width:0 }
+  .topbar-left { flex:none }
   .account-switch { max-width:128px; gap:6px; font-size:12px }
 }
 
@@ -157,7 +166,7 @@ button:hover>.lucide-arrow-right { translate:3px 0 }
 .lakeside-caption p { font-size:14px; margin-top:12px; color:#405783 }
 .login-panel { align-self:center; min-width:0; padding:42px clamp(30px,4.2vw,61px); animation:page-reveal .6s .1s var(--ease-out) both }
 .login-lock { display:grid; place-items:center; width:50px; height:50px; background:#edf2ff; color:var(--blue); border-radius:16px; margin-bottom:24px }
-.login-panel h2 { font-size:28px; color:var(--ink) }
+.login-panel h2 { font-size:28px; color:var(--ink); margin-bottom:26px }
 .login-panel>p { font-size:14px; color:var(--muted); margin:8px 0 30px }
 .login-panel form { display:flex; flex-direction:column; gap:21px }
 .login-panel label { font-size:14px; font-weight:500; color:var(--text) }

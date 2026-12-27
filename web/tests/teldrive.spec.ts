@@ -32,6 +32,7 @@ test('moved TelDrive file stays unique and manual sync repairs its latest path',
   await page.request.post(`/__fixture/remote-trash/${id}`)
   await page.goto('/recovery')
   await page.getByRole('button',{name:'检查远端',exact:true}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).last().click()
   await expect(page.locator('.recovery-item').filter({hasText:'TelDrive 已整理.mp4'})).toBeVisible()
   await sync()
   await expect.poll(async()=>(await file()).state,{timeout:20000}).toBe('present')

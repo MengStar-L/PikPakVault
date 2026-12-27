@@ -1,0 +1,100 @@
+/* The workspace stays still while the selected settings panel changes. */
+.preferences { background:#f7f9fe; container-type:inline-size }
+.prefs-wrap { max-width:1240px; margin-inline:auto; color:var(--ink); font-size:14px }
+.prefs-nav { display:flex; position:sticky; top:-22px; z-index:2; background:#f7f9fe; padding-top:12px; margin-top:-12px; align-items:stretch; gap:clamp(12px,3cqi,38px); margin-bottom:22px; border-bottom:1px solid #dfe5f1 }
+.prefs-nav button { display:flex; position:relative; gap:8px; align-items:center; justify-content:center; padding:0 4px 16px; color:#596984; font-weight:500; transition:color .18s }
+.prefs-nav button:hover,.prefs-nav button[aria-current] { color:var(--blue) }
+.prefs-nav button[aria-current] { font-weight:650 }
+.prefs-indicator { position:absolute; left:0; right:0; bottom:-1px; height:3px; border-radius:8px; background:var(--blue) }
+.prefs-nav i { width:6px; height:6px; background:#eb8b38; border-radius:50%; position:absolute; top:0; right:-3px }
+.prefs-layout { display:grid; align-items:start; grid-template-columns:minmax(0,1fr) clamp(268px,30%,352px); gap:clamp(16px,2cqi,26px) }
+.prefs-main,.prefs-main form,.prefs-main fieldset,.prefs-aside { min-width:0 }
+.prefs-main fieldset,.prefs-aside { display:grid; gap:16px; border:none; margin:0; padding:0; grid-template-columns:minmax(0,1fr) }
+.prefs-panel,.library-snapshot { border:1px solid #e3e9f4; border-radius:18px; background:white; padding:clamp(16px,2cqi,24px); box-shadow:0 4px 14px #34477105; min-width:0 }
+.prefs-panel :is(h2,label),.pref-row>span { display:flex; align-items:center; gap:10px; font-size:14px; font-weight:550; color:var(--ink); margin:0 }
+.prefs-panel h2,.pref-heading label { font-size:16px; font-weight:650 }
+.prefs-panel h2 svg,.pref-heading label svg { color:var(--blue) }
+.pref-heading,.pref-row,.path-state,.prefs-save { display:flex; justify-content:space-between; align-items:center; gap:12px }
+.pref-heading,.path-state { flex-wrap:wrap; gap:6px }
+.path-state>span { min-width:0; max-width:100%; overflow-wrap:anywhere }
+.pref-heading .text-button { font-size:12px }
+.pref-path { display:flex; align-items:center; background:#f7f9fe; border-radius:11px; padding:0 14px; border:1px solid #d9e2f0; margin:16px 0 0; transition:background .2s,border-color .2s,box-shadow .2s }
+.pref-path:focus-within { background:white; border-color:#7894ef; box-shadow:0 0 0 3px #3355ec12 }
+.pref-path>span { display:flex; color:var(--muted); align-items:center; gap:7px; font-size:13px; white-space:nowrap; margin-right:9px }
+.pref-path input { font-size:15px; min-width:0; width:100%; border:0; padding:0; height:44px; color:var(--ink); background:none; box-shadow:none!important }
+.path-state { margin-top:11px; color:var(--muted); font-size:13px; overflow-wrap:anywhere }
+.path-state button { display:flex; align-items:center; gap:5px; color:var(--blue); font-size:12px; padding:0 }
+.path-state .status { margin-right:5px }
+.pref-alert { margin:12px 0 0; border-radius:9px; padding:10px 12px; background:#fff4e4; color:#94530b; font-size:13px; line-height:1.6; overflow-wrap:anywhere }
+.pref-options,.backup-panel,.pref-facts { padding-block:4px }
+.pref-row { padding-block:17px; min-height:72px }
+.pref-row+.pref-row { border-top:1px solid var(--line) }
+.pref-icon { display:grid; place-items:center; width:33px; height:33px; border-radius:11px; flex:none }
+.pref-icon.green { color:#128063; background:#dcf6ef }
+.pref-icon.purple { color:#7c56c9; background:#f0eaff }
+.pref-icon.peach { color:#b5661d; background:#fff0dd }
+.pref-options select { border:1px solid #dae2ef; font-size:13px; color:var(--text); border-radius:10px; padding:8px 11px; background:white; cursor:pointer }
+.route-toggle { display:flex; background:#f0f3fa; border-radius:11px; padding:4px; flex:none }
+.route-toggle button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:30px; padding:6px 10px; font-size:13px; color:var(--text); border-radius:8px; transition:color .2s,background .2s,box-shadow .2s }
+.route-toggle button[aria-pressed=true] { background:white; color:var(--blue); box-shadow:0 1px 5px #1e365c1f; font-weight:550 }
+.pref-cost { color:var(--muted); margin:-6px 0 12px; text-align:right; font-size:12px }
+.prefs-save { margin-top:16px; position:sticky; bottom:-8px; background:#f7f9feec; backdrop-filter:blur(10px); padding:7px 0 }
+.prefs-save span { margin-right:auto; color:#97530d; font-size:13px }
+.prefs-save .button { min-width:120px }
+.library-snapshot { position:relative; isolation:isolate; color:#183964; display:flex; flex-direction:column; gap:5px; border:0; overflow:hidden; background:linear-gradient(145deg,#e6f2ff,#dae5ff); padding-bottom:62px }
+.library-snapshot .landscape { position:absolute; inset:auto 0 0 auto; height:100%; width:100%; z-index:-1; mask-image:linear-gradient(155deg,transparent 38%,#000b 66%,#000 92%); transition:scale .5s var(--ease-out) }
+.library-snapshot:hover .landscape { scale:1.05 }
+.library-snapshot span { display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:500 }
+.library-snapshot strong { font:600 32px/1.25 Outfit,sans-serif; letter-spacing:-1px }
+.library-snapshot small { font-size:13px; line-height:1.6; text-shadow:0 1px 3px #fff }
+.pref-facts>a,.pref-facts>div { display:flex; gap:7px; align-items:center; min-height:54px; flex-wrap:wrap; padding:12px 0; font-size:13px; color:var(--muted) }
+.pref-facts>:not(:first-child) { border-top:1px solid var(--line) }
+.pref-facts strong { font-weight:500; min-width:0; margin-left:auto; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums }
+.pref-facts a strong { flex:1; text-align:right }
+.pref-facts .requires-action { color:#b35a0a }
+.pref-facts a:hover,.pref-facts a:hover strong { color:var(--blue) }
+.backup-panel .pref-row { gap:24px; padding-block:24px }
+.pref-row p { color:var(--muted); font-size:13px; line-height:1.65; margin:7px 0 0 }
+.pref-row .button { flex:none; min-width:150px }
+.security-panel label { display:grid; margin-top:22px; gap:8px }
+.security-panel input { min-width:0; color:var(--ink); background:#f9fbff; border:1px solid #dce4ef; border-radius:11px; padding:11px 13px }
+.security-panel .pref-row { margin-top:18px; padding:0; min-height:44px }
+.security-panel .pref-row p { margin:0 }
+.prefs-panel .update-body { padding:0 }
+.prefs-panel .update-version p,.prefs-panel .update-foot p,.release-preview details { color:var(--muted); font-size:13px }
+.prefs-panel .update-version strong { font-size:17px }
+.release-preview details { margin-top:10px }
+.release-preview summary { cursor:pointer; color:var(--text) }
+.prefs-panel .release-preview p { color:var(--text); font-size:13px; max-height:none; margin-bottom:0 }
+@media (max-width:760px) {
+  .prefs-nav { top:-16px }
+}
+@container (max-width: 775px) {
+  .prefs-layout { grid-template-columns:minmax(0,1fr) }
+  .prefs-aside { grid-template-columns:1fr 1.25fr }
+  .pref-facts>a,.pref-facts>div { min-height:42px; padding-block:9px }
+}
+@container (max-width: 560px) {
+  .prefs-nav { display:grid; grid-template-columns:repeat(4,1fr); margin-bottom:15px; gap:6px }
+  .prefs-nav button { font-size:13px; padding:0 0 12px; gap:6px; flex-direction:column }
+  .prefs-nav i { right:12% }
+  .prefs-panel,.library-snapshot { border-radius:14px }
+  .prefs-aside { grid-template-columns:minmax(0,1fr) }
+  .library-snapshot { padding-bottom:26px }
+  .library-snapshot .landscape { width:60%; mask-image:linear-gradient(90deg,transparent,#000) }
+  .prefs-main fieldset { gap:12px }
+  .pref-row { min-height:63px; padding-block:14px; flex-wrap:wrap; gap:10px }
+  .pref-row>span,.pref-row label { gap:7px; font-size:13px }
+  .pref-icon { width:28px; height:28px; border-radius:9px }
+  .pref-heading label { font-size:15px }
+  .pref-options select { padding-inline:5px }
+  .pref-path input,.security-panel input { font-size:16px }
+  .route-toggle { width:100% }
+  .route-toggle button { flex:1 }
+  .prefs-save { gap:8px; margin-top:8px }
+  .prefs-save .button { min-width:auto; padding-inline:12px }
+  .prefs-save span,.prefs-save .text-button { font-size:12px }
+  .backup-panel .pref-row,.security-panel .pref-row { flex-direction:column; gap:14px; align-items:stretch; padding-block:16px }
+  .security-panel .pref-row { margin:0; padding-bottom:0 }
+  .prefs-panel .update-version>.button { margin:0; width:100% }
+}

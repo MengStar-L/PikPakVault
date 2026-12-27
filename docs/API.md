@@ -36,7 +36,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/scans` | 创建完整检查任务 |
 | POST `/recovery/preview` | `{ids:[]}`；空数组表示全部，返回容量估算、方法与冲突 |
 | POST `/recovery` | `{ids:[],account_id:"预览返回的账号 ID",confirm:true}`，只对非回收站且未确认存在的条目创建任务 |
-| GET/PATCH `/settings` | `{scan_minutes,proxy_default,folder_previews?,current_password?,new_password?}`；folder_previews 默认 false，省略保留原设置 |
+| GET/PATCH `/settings` | `{scan_minutes?,proxy_default?,folder_previews?,root_path?,current_password?,new_password?}`。PATCH 只更新提交的字段。`0` 关闭定期检查，`false` 关闭对应开关。修改密码须同时提交当前密码和新密码。 |
 | GET `/export` | 来源与目录 JSON 下载，不含密码、令牌、提取码 |
 | POST `/backup` | 下载包含数据库与主密钥的 ZIP 快照 |
 | GET `/files/{id}/media` | 新鲜的原文件/媒体选项及播放进度 |
@@ -48,6 +48,8 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 `view` 支持 files、favorites、recent、video、audio、image、documents、trash、missing、folders。文件记录使用稳定本地 ID，不接受云端路径作为服务器文件路径。
 
 导入后前端保留当前页面。`files` 在目标目录及匹配的搜索/分类中优先列出当前账号的未完成导入，计入分页和 total。传输项目带 `transfer: {job_id,state,progress,message}`；尚未核验登记的条目使用临时显示 ID 和 `state=transferring`，不能用于文件操作。没有元信息时先显示来源名称，随后使用现有上游响应更新真实文件/文件夹名称。失败、暂停仍保留状态；取消移除占位，完成后仅保留正式文件。已经登记但任务尚未完成的节点也携带 transfer。`transferring` 为当前账号未完成导入任务数，用于 SSE 之外的本地状态刷新；显示过程不额外请求 PikPak。
+
+资源库列表中的文件夹返回 `child_count`，统计未移入回收站的直接子项，包括文件和子目录。计数只查询本地记录，空目录返回 0。回收站、传输占位项和 `transfers=0` 的目录选择器省略计数。
 
 开启 `folder_previews` 后，可用文件夹的列表记录带 `folder_previews: [{id,url}]`，最多三个视频。候选来自本地记录，优先直接子文件，再读取可用子目录中的视频；不遍历云端目录。回收站、缺失、未绑定文件与不可用子目录不会参与。网格按需加载缩略图，列表及关闭状态使用普通文件夹图标。缩略图请求绑定账号、远端对象及所属文件夹；优先复用已记录地址，地址缺失或过期时才重新获取文件元信息，浏览器私有缓存五分钟。不下载视频或在服务器截帧，没有上游缩略图时回退普通图标。
 

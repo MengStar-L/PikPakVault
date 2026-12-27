@@ -1,12 +1,14 @@
 /* Secondary pages and dialogs share the file browser's hierarchy. */
-.scroll-page { padding:28px var(--gutter) 36px; scroll-padding:18px; overscroll-behavior:contain }
-.scroll-page .page-heading { gap:16px; margin-bottom:24px }
-.page-heading h1 { color:var(--ink); font-size:26px; letter-spacing:0 }
-.page-heading .eyebrow,.heading-dot { display:none }
-.page-heading .heading-actions { padding-top:0 }
-.page-heading .heading-actions:empty { display:none }
-.page-heading :is(.heading-copy,div)>p { color:var(--muted); font-size:14px; line-height:1.7; margin-top:7px }
-.scroll-page :is(.task-card,.account-card,.settings-section,.recovery-table,.rss-card,.td-card) { border-radius:18px; border-color:var(--line); box-shadow:0 4px 14px #23305905; transition:box-shadow .25s,border-color .25s }
+.scroll-page { padding:22px var(--gutter) 30px; scroll-padding:18px; overscroll-behavior:contain }
+.section-toolbar,.counter-line,.counter-line span { display:flex; align-items:center }
+.section-toolbar { justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:19px }
+.section-toolbar .heading-actions { padding:0 }
+.counter-line { gap:20px; color:var(--muted); font-size:13px; flex-wrap:wrap }
+.counter-line span { gap:8px }
+.counter-line b { font:600 20px/1.25 Outfit,sans-serif; color:var(--ink); font-variant-numeric:tabular-nums }
+.counter-line span+span { padding-left:20px; border-left:1px solid var(--line) }
+.section-toolbar>.button,.section-toolbar .button { font-size:13px; min-height:38px }
+.scroll-page :is(.task-card,.account-card,.recovery-table,.rss-card,.td-card) { border-radius:18px; border-color:var(--line); box-shadow:0 4px 14px #23305905; transition:box-shadow .25s,border-color .25s }
 .scroll-page :is(.task-card,.account-card,.rss-card,.td-card):hover { box-shadow:0 6px 22px #22366a0c; border-color:#cfdaef }
 .status { font-size:12px; padding:4px 8px; border-radius:8px; font-weight:500 }
 .status i { width:5px; height:5px }
@@ -23,7 +25,7 @@
 .spark-two { background:#72dabc; width:7px; height:7px }
 
 /* Task filtering and live progress */
-.tasks-page .page-tabs { display:flex; flex-wrap:wrap; gap:7px; border:0; margin-bottom:22px }
+.tasks-page .page-tabs { display:flex; flex-wrap:wrap; gap:7px; border:0; margin-bottom:16px }
 .page-tabs>button { padding:10px 14px; font-size:14px; font-weight:500; color:#566581; border-radius:12px; isolation:isolate; transition:color .2s,background .2s }
 .page-tabs>button:hover { background:var(--wash) }
 .page-tabs>button.active { color:var(--blue) }
@@ -31,17 +33,29 @@
 .page-tabs>button>i { position:absolute; inset:0; z-index:-1; background:#eaf0ff; border-radius:inherit }
 .page-tabs>button>span { font:500 12px/20px Outfit; padding:0 6px; border-radius:6px; background:var(--wash) }
 .page-tabs>button.active>span { background:white }
-.task-card { --progress:#5073ff; padding:21px 24px }
+.task-card { --progress:#5073ff; padding:15px 18px; gap:15px }
+.task-list { gap:10px }
+.task-card .task-icon { width:39px; height:39px; border-radius:12px }
+.task-search { display:flex; align-items:center; gap:9px; background:#f5f7fc; border:1px solid var(--line); padding:0 12px; min-width:0; width:min(44%,380px); color:var(--muted); border-radius:12px }
+.task-search:focus-within { border-color:var(--blue); background:white }
+.task-search input { border:0; background:transparent; color:var(--ink); width:100%; min-width:0; height:38px; font-size:14px; box-shadow:none!important }
+.task-search input::placeholder { color:var(--muted) }
+.task-meta .job-account { display:block; max-width:170px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:500; color:var(--text) }
+.task-card.completed .task-meta { margin-top:6px }
+.detail-progress progress { flex:1; min-width:0; height:11px; accent-color:var(--blue) }
+.history-limit { font-size:13px; margin:-6px 0 14px; color:#965922 }
+.task-title-row .status { flex:none }
+.task-message { margin-top:5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
 .task-card.completed { --progress:#22aa81 }
 .task-card:is(.failed,.partial,.attention) { --progress:#e06478 }
 .task-card.paused { --progress:#e19841 }
-.task-card .task-icon { background:#eaf1ff; color:#4b6cdf; border-radius:15px }
+.task-card .task-icon { background:#eaf1ff; color:#4b6cdf }
 .task-icon.scan { background:#f2edff; color:#865ad7 }
 .task-card.completed .task-icon { background:#e6f8f1; color:#1b956e }
 .task-card:is(.failed,.partial,.attention) .task-icon { background:#ffeef1; color:#cb425b }
 .task-title { font-weight:600; font-size:15px; color:var(--ink) }
 .task-title:hover { color:var(--blue); text-decoration:underline; text-underline-offset:4px }
-.task-completion { display:flex; gap:13px; align-items:center; margin:10px 0 6px }
+.task-completion { display:flex; gap:13px; align-items:center; margin:7px 0 4px }
 .task-completion>strong { color:var(--text); font:600 14px/1.5 Outfit; font-variant-numeric:tabular-nums }
 .task-completion .task-progress { flex:1; height:6px; margin:0; background:#edf1f8 }
 .task-completion .task-progress>i,.task-card.completed .task-progress>i { background:var(--progress) }
@@ -53,13 +67,17 @@
 .task-actions .icon-button:hover { background:#e8eeff }
 
 /* Recovery */
-.recovery-hero { position:relative; isolation:isolate; border-radius:19px; padding:24px 28px; background:linear-gradient(105deg,#edf4ff,#e3edff); overflow:hidden; margin-bottom:18px }
-.recovery-hero .landscape { position:absolute; z-index:-1; width:35%; max-width:300px; right:0; top:0; height:100%; mask-image:linear-gradient(90deg,transparent,#000 65%) }
-.recovery-hero>div { max-width:68% }
-.recovery-hero h2 { font-size:20px; color:#233e76 }
-.recovery-hero p { margin:6px 0 13px; color:#465f86; font-size:14px }
-.recovery-hero button { display:inline-flex; align-items:center; gap:4px; margin-right:17px; font-size:13px; color:#3358cf; font-weight:500 }
-.recovery-hero button:hover { text-decoration:underline; text-underline-offset:3px }
+.recovery-stats { margin-bottom:16px; gap:14px }
+.recovery-stats>div { padding:16px 19px }
+.recovery-stats svg { top:16px; right:18px }
+.recovery-stats .date-stat { font-size:clamp(14px,1.3vw,19px); font-variant-numeric:tabular-nums }
+.recovery-page .section-head { padding:13px 19px; min-height:59px }
+.recovery-page input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--blue); cursor:pointer }
+.recovery-item { padding:12px 19px }
+.recovery-item .checked-time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+.recovery-item .status { min-width:72px; justify-content:center }
+.pagination { color:var(--text); font-size:13px }
+.pagination button { border-radius:8px; padding:8px 12px }
 .recovery-stats>div { border-radius:16px; background:#f3f6ff; border-color:transparent }
 .recovery-stats>div:nth-child(2) { background:#fff5e8 }
 .recovery-stats>div:nth-child(3) { background:#eaf9f5 }
@@ -70,53 +88,35 @@
 .recovery-stats>div:nth-child(3) svg { color:#4eba99 }
 .section-head h2 { color:var(--ink); font-size:16px }
 .section-head h2>span { color:#456bca; font-size:13px }
-.recovery-filename strong,.setting-row strong,.delivery-options>button>strong { color:var(--text); font-size:14px }
-.recovery-filename small,.recovery-limits p,.recovery-item .text-button { font-size:12px }
-.recovery-filename small,.recovery-limits p { color:var(--muted) }
+.recovery-filename strong { color:var(--text); font-size:14px }
+.recovery-filename small,.recovery-item .text-button { font-size:12px }
+.recovery-filename small { color:var(--muted) }
 .recovery-table .empty-state { min-height:270px }
 
 /* Connections, settings and sync */
-.page-notice { color:#405579; font-size:13px; border-radius:14px }
-.page-notice button { font-size:13px; color:var(--blue) }
+.account-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,315px),1fr)); gap:15px }
+.account-grid .account-card { padding:20px }
 .account-grid .account-card.current:not(.has-issue) { border-color:#afc3ff; background:linear-gradient(135deg,#f3f7ff,#fff 72%) }
-.account-card h2,.settings-title h2,.rss-overview-copy strong,.rss-stats strong,.td-overview strong { color:var(--ink); font-size:16px }
-.rss-stats strong { font-size:26px }
+.account-card h2 { color:var(--ink); font-size:16px }
 .current-badge { padding:4px 8px; background:#e4edff; border-radius:7px; color:#315adb; font-size:11px }
 .account-avatar { color:#3458cc; background:#dce6ff; border-radius:15px }
 .account-identity,.account-capacity>span,.account-capacity>strong small,.account-meta>span:last-child,.account-card-actions .text-button,.account-card-actions .button.secondary { font-size:12px; color:var(--muted) }
 .account-card-actions { flex-wrap:wrap }
 .account-card-actions .button.primary { font-size:12px; color:white }
 .account-card-actions .text-button:hover { color:var(--blue) }
-.account-help p,.account-card .account-error { font-size:12px }
+.account-card .account-error { font-size:12px }
 .account-capacity>strong { color:var(--ink); font-size:25px }
 .account-capacity .storage-meter { height:7px; background:#e7ecf9 }
-.settings-nav { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:20px }
-.settings-nav button { background:var(--wash); color:var(--text); padding:9px 13px; border-radius:10px; font-size:13px; transition:background .2s,color .2s }
-.settings-nav button:hover { background:#e4ecff; color:var(--blue) }
-.settings-title { background:linear-gradient(105deg,#f7f9ff,#fff) }
-.settings-title p,.setting-row p,.setting-row select,.delivery-options>button>p,.rss-overview-copy p,.td-overview p,.td-cache p,.root-path-help,.root-path-note,.folder-preview-setting small { color:var(--muted); font-size:13px }
-.setting-row .button { font-size:13px; min-height:38px }
-.delivery-options>button.selected { background:#f0f4ff; color:var(--blue); border-color:#91aafa }
-.delivery-options>button:hover { border-color:#adbefa }
-.settings-save { position:sticky; z-index:2; bottom:-36px; padding:13px 2px; background:#ffffffeb; backdrop-filter:blur(13px); border-top:1px solid var(--line) }
-.settings-save>span,.settings-save strong { color:var(--muted); font-size:13px }
-.settings-page { scroll-padding-bottom:105px }
-.settings-page .root-path-input input:focus { box-shadow:none }
-.settings-section { scroll-margin-bottom:20px }
-.settings-page .settings-icon.blue { background:#e2ebff; color:#4f73e4 }
-.settings-page .settings-icon.mint { color:#2d946f }
-.settings-page .settings-icon.lavender { color:#9660cf }
-.settings-page .settings-icon.peach { color:#ce7733 }
-.rss-overview { background:linear-gradient(110deg,#fff1df,#fff9f4); border-color:#ffeee2 }
-.td-overview { background:linear-gradient(110deg,#e8f4ff,#f9faff) }
-.rss-stats small,.rss-job-state,.rss-first-check,.rss-last-check,.td-last-run { font-size:12px; color:var(--muted) }
+.rss-subscriptions,.td-monitors { gap:14px }
+.td-cache p,.td-help { color:var(--muted); font-size:13px }
+.rss-job-state,.rss-first-check,.rss-last-check,.td-last-run { font-size:12px; color:var(--muted) }
 
 /* Dialogs */
 .modal-overlay { background:#1d2f563d; backdrop-filter:blur(6px) }
 .modal:not(.mobile-nav-modal,.media-modal,.drawer) { border-radius:22px; box-shadow:0 25px 86px #162e6338 }
 .modal-head h2 { color:var(--ink); font-size:19px }
-.modal-head p,.modal-body>p,.modal-body label,.settings-section label,.segmented button,.advanced-settings summary,.detail-section dl,.detail-section .break-anywhere { font-size:13px; color:var(--text) }
-.modal-body label>input:not([type=checkbox]),.modal-body label>textarea,.modal-body label>select,.source-edit textarea,.password-fields input { font-size:14px; border-radius:11px; color:var(--text) }
+.modal-head p,.modal-body>p,.modal-body label,.segmented button,.advanced-settings summary,.detail-section dl,.detail-section .break-anywhere { font-size:13px; color:var(--text) }
+.modal-body label>input:not([type=checkbox]),.modal-body label>textarea,.modal-body label>select,.source-edit textarea { font-size:14px; border-radius:11px; color:var(--text) }
 .modal-actions .button { font-size:14px; min-height:40px }
 .dropdown-content { border-radius:15px; box-shadow:0 12px 46px #20376e1a,0 1px 3px #20376e0d }
 .dropdown-content [role=menuitem] { border-radius:9px; font-size:13px; min-height:38px; color:var(--text) }
@@ -131,12 +131,27 @@
 .destination-row>button,.destination-row>span { font-size:13px }
 .destination-row>button { color:var(--blue) }
 .backup-note { font-size:12px; color:#38765e; background:#edf9f4; border-radius:11px }
+@media(max-width:960px) {
+  .recovery-item .checked-time { display:none }
+}
 @media(max-width:760px) {
-  .scroll-page { padding-top:22px; padding-bottom:18px }
-  .scroll-page .page-heading { flex-wrap:wrap; gap:14px; margin-bottom:20px }
-  .page-heading h1 { font-size:23px }
-  .page-heading :is(.heading-copy,div)>p { font-size:13px }
-  .page-heading .heading-actions { justify-content:flex-start; padding-top:0 }
+  .section-toolbar { gap:12px; margin-bottom:16px }
+  .section-toolbar .heading-actions { flex-shrink:1; flex-wrap:wrap }
+  .section-toolbar .button { padding:8px 11px }
+  .counter-line { gap:10px; font-size:12px }
+  .counter-line span { gap:5px }
+  .counter-line b { font-size:17px }
+  .counter-line span+span { padding-left:10px }
+  .task-toolbar .heading-actions { width:auto }
+  .task-search { width:auto; flex:1 1 195px; min-width:0 }
+  .task-search input { font-size:16px }
+  .task-search input::placeholder { font-size:13px }
+  .task-card .task-icon { width:34px; height:34px }
+  .recovery-page .section-head { padding:12px }
+  .recovery-item .status { min-width:auto }
+  .recovery-stats .date-stat { line-height:1.45 }
+
+  .scroll-page { padding-top:16px; padding-bottom:18px }
   .heading-actions .button { min-height:39px; font-size:13px; padding:8px 12px }
   .tasks-page .page-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; margin-bottom:15px }
   .page-tabs>button { font-size:12px; padding:7px 0; gap:3px; flex-direction:column-reverse; justify-content:center }
@@ -151,13 +166,7 @@
   .task-title { font-size:14px; max-width:100% }
   .task-message { font-size:12px }
   .task-meta { gap:7px }
-  .recovery-hero { padding:19px }
-  .recovery-hero>div { max-width:100% }
-  .recovery-hero h2 { font-size:17px }
-  .recovery-hero p { font-size:13px }
-  .recovery-hero .landscape { display:none }
   .recovery-item .status { font-size:11px }
-  .recovery-hero button { margin-right:12px; font-size:12px }
   .recovery-stats { gap:7px }
   .recovery-stats>div { padding:14px 8px; border-radius:13px }
   .recovery-stats>div>span,.recovery-stats strong small { font-size:11px; white-space:normal }
@@ -166,20 +175,21 @@
   .recovery-stats svg { display:none }
   .section-head { gap:6px; padding:12px; flex-wrap:wrap }
   .section-head h2 { font-size:14px }
-  .settings-nav { display:grid; grid-template-columns:repeat(3,1fr) }
-  .settings-nav button { padding:10px 4px }
-  .settings-save { bottom:-18px }
-  .settings-title h2 { font-size:15px }
-  .settings-title p,.setting-row p,.delivery-options>button>p,.root-path-note,.root-path-help,.rss-overview-copy p,.td-overview p { font-size:12px }
   .modal-actions .button { font-size:13px }
   .dropdown-content [role=menuitem] { min-height:42px; font-size:14px }
-  .modal-body label>input:not([type=checkbox]),.modal-body label>textarea,.modal-body label>select,.link-textarea textarea,.password-fields input { font-size:16px }
+  .modal-body label>input:not([type=checkbox]),.modal-body label>textarea,.modal-body label>select,.link-textarea textarea { font-size:16px }
   .link-textarea textarea::placeholder { font-size:13px }
   .source-tabs>span:last-child { font-size:11px }
   .empty-state p { font-size:13px }
 }
-@media(prefers-reduced-motion:no-preference) {
-  .settings-page { scroll-behavior:smooth }
+@media(max-width:480px) {
+  .task-toolbar .task-search { flex-basis:100% }
+  .task-toolbar .heading-actions { width:100%; justify-content:space-between }
+  .recovery-page .section-toolbar>.text-button { display:none }
+  .recovery-page .section-toolbar .heading-actions { width:100%; justify-content:space-between }
+  .recovery-item { display:grid; grid-template-columns:16px 24px minmax(0,1fr) auto; gap:5px 8px }
+  .recovery-item .text-button { grid-column:3/-1; justify-self:start; min-height:30px }
+  .recovery-item .recovery-filename { min-width:0 }
 }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation-delay:0s!important }

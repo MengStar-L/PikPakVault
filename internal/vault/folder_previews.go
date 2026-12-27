@@ -11,6 +11,38 @@ type FolderPreview struct {
 	URL string `json:"url"`
 }
 
+// Count just the visible page's folders, using the nodes_parent index.
+func attachChildCounts(tx *sql.Tx, nodes []Node) error {
+	folders := make(map[string]*Node)
+	var ids []any
+	for i := range nodes {
+		n := &nodes[i]
+		if n.Kind == "folder" && n.Transfer == nil && !n.Trashed {
+			n.ChildCount = new(int)
+			folders[n.ID] = n
+			ids = append(ids, n.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	rows, err := tx.Query(`SELECT parent_id, COUNT(*) FROM nodes WHERE trashed=0 AND parent_id IN (`+marks+`) GROUP BY parent_id`, ids...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var parent string
+		var count int
+		if err = rows.Scan(&parent, &count); err != nil {
+			return err
+		}
+		*folders[parent].ChildCount = count
+	}
+	return rows.Err()
+}
+
 // Select at most three videos per displayed folder from local metadata only.
 // Prefer direct children, then descend through available, non-trashed folders.
 // Depth and cycle guards protect a listing against malformed legacy paths.

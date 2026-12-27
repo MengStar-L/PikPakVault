@@ -711,6 +711,11 @@ func (a *App) filesList(w http.ResponseWriter, r *http.Request) error {
 		breadcrumbs = append([]map[string]string{{"id": n.ID, "name": n.Name}}, breadcrumbs...)
 		id = n.ParentID
 	}
+	if view != "trash" && q.Get("transfers") != "0" {
+		if e = attachChildCounts(tx, out); e != nil {
+			return e
+		}
+	}
 	if previews {
 		if e = attachFolderPreviews(tx, account, out); e != nil {
 			return e
@@ -1459,8 +1464,8 @@ func (a *App) settingsGet(w http.ResponseWriter, r *http.Request) error {
 }
 func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 	var v struct {
-		ScanMinutes     int     `json:"scan_minutes"`
-		ProxyDefault    bool    `json:"proxy_default"`
+		ScanMinutes     *int    `json:"scan_minutes"`
+		ProxyDefault    *bool   `json:"proxy_default"`
 		FolderPreviews  *bool   `json:"folder_previews"`
 		CurrentPassword string  `json:"current_password"`
 		NewPassword     string  `json:"new_password"`
@@ -1469,7 +1474,7 @@ func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 	if e := decode(r, &v); e != nil {
 		return e
 	}
-	if v.ScanMinutes < 0 || v.ScanMinutes > 10080 || (v.ScanMinutes > 0 && v.ScanMinutes < 5) {
+	if m := v.ScanMinutes; m != nil && (*m < 0 || *m > 10080 || (*m > 0 && *m < 5)) {
 		return fail(400, "Scan interval must be 0 or between 5 and 10080 minutes")
 	}
 	desired := ""
@@ -1500,7 +1505,13 @@ func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	values := map[string]string{"scan_minutes": strconv.Itoa(v.ScanMinutes), "proxy_default": strconv.FormatBool(v.ProxyDefault)}
+	values := map[string]string{}
+	if v.ScanMinutes != nil {
+		values["scan_minutes"] = strconv.Itoa(*v.ScanMinutes)
+	}
+	if v.ProxyDefault != nil {
+		values["proxy_default"] = strconv.FormatBool(*v.ProxyDefault)
+	}
 	if v.FolderPreviews != nil {
 		values["folder_previews"] = strconv.FormatBool(*v.FolderPreviews)
 	}

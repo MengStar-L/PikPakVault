@@ -273,6 +273,7 @@ func (s *Store) Accounts() ([]Account, error) {
 }
 
 type Node struct {
+	ChildCount     *int            `json:"child_count,omitempty"` // Direct, non-trashed library entries in folder listings.
 	FolderPreviews []FolderPreview `json:"folder_previews,omitempty"`
 	Transfer       *FileTransfer   `json:"transfer,omitempty"` // Read-only projection of a durable import job.
 	ID             string          `json:"id"`
