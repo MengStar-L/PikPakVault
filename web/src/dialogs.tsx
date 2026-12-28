@@ -2,6 +2,7 @@ import {playbackOption,readPlaybackQuality} from './playbackQuality'
 import {mediaEndpoint} from './usePlaybackPreparation'
 import { davLoginNeeded, openDAV, reachableDAV, rememberDAV } from './webdav'
 import { jobDisplayState } from './api'
+import { cinemaTask } from './cinemaModel'
 import type { MediaData } from './api'
 import { canPlayExternally, usePotPlayer } from './usePotPlayer'
 import { usePlaybackProgress } from './usePlaybackProgress'
@@ -120,6 +121,7 @@ export function MediaViewer({
   file,
   onClose,
   onRecover,
+  onTask,
   next,
   autoPlay = false,
   fromStart = false,
@@ -129,6 +131,7 @@ export function MediaViewer({
   file: FileNode | null
   onClose: () => void
   onRecover?: () => void
+  onTask?: (id: string) => void
   autoPlay?: boolean
   fromStart?: boolean
   next?: { id: string; name: string; open: () => void; available: boolean }
@@ -136,17 +139,27 @@ export function MediaViewer({
   const potplayer = usePotPlayer(file?.id, account)
   const [generation, setGeneration] = useState(0)
   const [cloudOnly, setCloudOnly] = useState(false)
+  const [localFailure, setLocalFailure] = useState('')
   const [directSrc, setDirectSrc] = useState('')
   const [davAttempt, setDavAttempt] = useState(0)
   const [askLogin, setAskLogin] = useState(false)
   const [davAvailable, setDavAvailable] = useState(!!(file && 'webdav' in file && file.webdav))
   const video = !!file && fileType(file) === 'video'
   const preferLocal = video && !cloudOnly
-  const cloudAvailable = !!file?.remote_id && ['present', 'drift', 'unknown'].includes(file.state)
+  const transfer = file?.transfer
+  const cloudAvailable = !transfer && !!file?.remote_id && ['present', 'drift', 'unknown'].includes(file.state)
+  // Completion updates the available controls, not the URL of a playing LAN stream.
+  const localOnly = !!transfer && preferLocal
   const q = useQuery({
     queryKey: ['media', file?.id, account, generation, preferLocal],
-    queryFn: ({signal}) => api<MediaData>(mediaEndpoint(file!.id, account) + (preferLocal ? '&webdav=1' : '') + (generation ? '&refresh=1' : ''), undefined, 'GET', { signal }),
-    enabled: !!file,
+    queryFn: ({ signal }) => {
+      let url = mediaEndpoint(file!.id, account)
+      if (preferLocal) url += '&webdav=1'
+      if (localOnly) url += '&localOnly=1'
+      if (generation) url += '&refresh=1'
+      return api<MediaData>(url, undefined, 'GET', { signal })
+    },
+    enabled: !!file && !(cloudOnly && !cloudAvailable),
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -198,7 +211,7 @@ export function MediaViewer({
   const stall = useRef<number | undefined>(undefined)
   const stopWatch = () => window.clearTimeout(stall.current)
   useEffect(() => {
-    if (!dav || !q.data) return
+    if (!dav || !q.data || localFailure) return
     const controller = new AbortController()
     setDavAvailable(true)
     setDirectSrc('')
@@ -215,7 +228,7 @@ export function MediaViewer({
       useCloud(e instanceof TypeError ? '内网连接失败，请检查 WebDAV 跨域和本地网络权限' : e.message)
     })
     return () => { controller.abort(); stopWatch() }
-  }, [dav, davAttempt])
+  }, [dav, davAttempt, localFailure])
   const type = file ? fileType(file) : 'document'
   const current = q.data && playbackOption(q.data.options, quality, type === 'video' ? preference : 'original')
   const src =
@@ -281,6 +294,7 @@ export function MediaViewer({
   })
   function refresh() {
     remember()
+    setLocalFailure('')
     setDirectSrc('')
     setGeneration((n) => n + 1)
   }
@@ -289,12 +303,18 @@ export function MediaViewer({
     remember()
     setDirectSrc('')
     setAskLogin(false)
+    if (!cloudAvailable) {
+      setLocalFailure(reason || '内网副本暂时不可用')
+      return
+    }
+    setLocalFailure('')
     setCloudOnly(true)
     refreshes.current = 0
     if (reason && cloudAvailable) toast.info('已切回 PikPak', {description:reason})
   }
   function retryLocal() {
     remember()
+    setLocalFailure('')
     setDirectSrc('')
     setCloudOnly(false)
     setGeneration(n => n + 1)
@@ -332,10 +352,18 @@ export function MediaViewer({
   return (
     <Modal open={!!file} onClose={close} title={file?.name || '预览'} wide className="media-modal">
       <div className="media-toolbar">
-        {dav ? (
+        {dav || transfer || localFailure || (preferLocal && davAvailable && q.isLoading) ? (
           <div className="delivery-toggle">
-            <button className="active" disabled><Wifi size={14} />{directSrc ? 'WebDAV · 内网直连' : '连接 WebDAV'}</button>
-            {cloudAvailable && <button onClick={() => useCloud()}>切换至 PikPak</button>}
+            <button className={directSrc ? 'active' : ''} disabled>
+              <Wifi size={14} />
+              {directSrc ? 'WebDAV · 内网直连' : q.isFetching ? '检查 WebDAV' : dav && !localFailure ? '连接 WebDAV' : 'WebDAV'}
+            </button>
+            {transfer && onTask && !localFailure && !q.error && (
+              <button title="查看任务" onClick={() => { close(); onTask(transfer.job_id) }}>
+                {cinemaTask(transfer).text} ›
+              </button>
+            )}
+            {cloudAvailable && !localFailure && !askLogin && <button onClick={() => useCloud()}>切换至 PikPak</button>}
           </div>
         ) : <div className="delivery-toggle">
           <button className={!proxy ? 'active' : ''} onClick={() => proxy && switchDelivery()}>
@@ -349,7 +377,7 @@ export function MediaViewer({
           {davAvailable && <button disabled={q.isFetching} onClick={retryLocal}>重试 WebDAV</button>}
         </div>}
         <div className="media-tools">
-          {!dav && file && type === 'video' && (
+          {!dav && !transfer && !localFailure && file && type === 'video' && (
             <button
               className="button secondary potplayer-button"
               disabled={!!potplayer.busy || !canPlayExternally(file)}
@@ -400,7 +428,7 @@ export function MediaViewer({
           <IconButton label="刷新播放地址" onClick={refresh} disabled={q.isFetching}>
             <RefreshCw size={16} />
           </IconButton>
-          {file && !dav && (
+          {file && !dav && !transfer && !localFailure && (
             <a
               className="icon-button"
               aria-label="下载文件"
@@ -414,7 +442,7 @@ export function MediaViewer({
         </div>
       </div>
       <div className={`media-stage ${type} ${pdf ? 'pdf' : ''}`}>
-        {q.isLoading || (dav && !directSrc && !askLogin) ? (
+        {q.isLoading || (dav && !directSrc && !askLogin && !localFailure) ? (
           <Loading />
         ) : dav && askLogin ? (
           <form className="dav-login" onSubmit={e => {
@@ -434,10 +462,14 @@ export function MediaViewer({
               <button className="button primary">连接并播放</button>
             </div>
           </form>
-        ) : !cloudAvailable && onRecover && (q.error || cloudOnly) ? (
-          <EmptyState icon={Server} title="本地副本不可用" description="可以重试 WebDAV 或从 PikPak 恢复文件。">
+        ) : localFailure || (!cloudAvailable && (onRecover || transfer) && (q.error || cloudOnly)) ? (
+          <EmptyState icon={Server} title="本地副本不可用" description={localFailure || q.error?.message || '请检查 WebDAV 连接'}>
             <button className="button secondary" onClick={retryLocal}>重试 WebDAV</button>
-            <button className="button primary" onClick={onRecover}>恢复文件</button>
+            {transfer && onTask ? (
+              <button className="button primary" onClick={() => onTask(transfer.job_id)}>查看任务 · {cinemaTask(transfer).text}</button>
+            ) : cloudAvailable ? (
+              <button className="button primary" onClick={() => useCloud()}>使用 PikPak</button>
+            ) : onRecover && !transfer && <button className="button primary" onClick={onRecover}>恢复文件</button>}
           </EmptyState>
         ) : q.error ? (
           <ErrorState error={q.error} retry={refresh} />
@@ -588,7 +620,7 @@ export function MediaViewer({
             </button>
           </div>
         )}
-        <span>{proxy ? '文件流量经过你的服务器' : '文件流量直接来自 PikPak'}</span>
+        <span>{!src ? '' : dav ? 'WebDAV 内网直连' : proxy ? '文件流量经过你的服务器' : '文件流量直接来自 PikPak'}</span>
       </div>
     </Modal>
   )

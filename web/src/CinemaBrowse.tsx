@@ -23,13 +23,14 @@ import {
   Tv,
   LibraryBig,
   CloudDownload,
-  LoaderCircle,
+  ListChecks,
 } from 'lucide-react'
-import { api, bytes, dateTime } from './api'
+import { api, bytes, dateTime, type FileTransfer } from './api'
 import { IconButton } from './components'
 import { usePlaybackPreparation } from './usePlaybackPreparation'
 import {
   canWatch,
+  cinemaTask,
   clockTime,
   displayName,
   episode,
@@ -65,7 +66,7 @@ function Cover({
   }, [errors.length])
   useEffect(() => {
     setErrors([])
-  }, [v.artVersion, remote, v.id])
+  }, [v.artVersion, remote, v.id, v.remote_id, v.state, v.transfer?.job_id])
   const src = still ? coverSource(fallback, true, remote || '', errors) : coverSource(remote, v.matched, fallback, errors)
   useEffect(() => {
     onFailure?.(!!remote && errors.includes(remote))
@@ -112,9 +113,31 @@ function FilmSource({ film }: { film: FilmInfo }) {
 type Play = (video: Video, fromStart?: boolean) => void
 
 function PlayIcon({ video }: { video: Video }) {
-  if (video.transfer) return <LoaderCircle size={19} />
+  if (video.transfer && !canWatch(video)) return <ListChecks size={19} />
   if (!canWatch(video)) return <CloudDownload size={20} />
   return <Play size={19} fill="currentColor" />
+}
+
+function TaskStatus({ transfer, onTask, compact = false }: {
+  transfer: FileTransfer
+  onTask: (id: string) => void
+  compact?: boolean
+}) {
+  const { text, tone, percent } = cinemaTask(transfer)
+  return (
+    <button
+      type="button"
+      className={compact ? 'cinema-badge cinema-task' : 'cinema-task cinema-task-detail'}
+      data-tone={tone}
+      title={['查看任务进度', transfer.message].filter(Boolean).join(' · ')}
+      aria-label={`查看任务，${text}`}
+      onClick={() => onTask(transfer.job_id)}
+    >
+      <span>{text}</span>
+      <span className="cinema-task-meter" aria-hidden="true"><i style={{ width: percent + '%' }} /></span>
+      {!compact && <><small>{transfer.message}</small><span>查看任务 ›</span></>}
+    </button>
+  )
 }
 
 export function Shelf({
@@ -265,6 +288,7 @@ export function FilmCard({
   show,
   account,
   play,
+  onTask,
   open,
   wide = false,
   recent = false,
@@ -273,6 +297,7 @@ export function FilmCard({
   show: Show
   account: string
   play: Play
+  onTask: (id: string) => void
   open: (v: Video) => void
   wide?: boolean
   recent?: boolean
@@ -307,8 +332,8 @@ export function FilmCard({
               <PlayIcon video={v} />
             </span>
           )}
-          {!canWatch(v) ? (
-            <span className="cinema-badge">{v.transfer ? '传输中' : '待恢复'}</span>
+          {v.transfer ? null : !canWatch(v) ? (
+            <span className="cinema-badge">待恢复</span>
           ) : watched ? (
             <span className="cinema-badge watched" aria-label="已看完">
               <Check size={15} />
@@ -323,13 +348,14 @@ export function FilmCard({
               {v.metadata.score.toFixed(1)}
             </span>
           ) : null}
-          {v.favorite && (
+          {v.favorite && !v.transfer && (
             <span className="cinema-heart" aria-label="已收藏">
               <Heart size={14} fill="currentColor" />
             </span>
           )}
           {!watched && <Progress video={v} />}
         </button>
+        {v.transfer && <TaskStatus transfer={v.transfer} onTask={onTask} compact />}
         <div className="cinema-shortcuts">
           <button
             aria-label={v.favorite ? '取消收藏 ' + label : '收藏 ' + label}
@@ -380,6 +406,7 @@ type DetailProps = {
   retry: () => void
   select: (v: Video) => void
   play: Play
+  onTask: (id: string) => void
   match: (v: Video) => void
   openLibrary: () => void
 }
@@ -391,6 +418,7 @@ export function Detail({
   back,
   select,
   play,
+  onTask,
   match,
   openLibrary,
   seasonOpen,
@@ -504,11 +532,14 @@ export function Detail({
             {resume && !!v.duration && <Progress video={v} />}
             {!!v.played_at && <span>上次播放 {dateTime(v.played_at)}</span>}
           </div>
+          {v.transfer && <TaskStatus transfer={v.transfer} onTask={onTask} />}
           <div className="cinema-actions">
-            <button className="button primary" onClick={() => play(v)}>
-              <PlayIcon video={v} />
-              {resume ? `从 ${clockTime(v.position)} 继续` : playLabel(v)}
-            </button>
+            {(!v.transfer || playable) && (
+              <button className="button primary" onClick={() => play(v)}>
+                <PlayIcon video={v} />
+                {resume && !v.transfer ? `从 ${clockTime(v.position)} 继续` : playLabel(v)}
+              </button>
+            )}
             {resume && (
               <button className="button secondary" onClick={() => play(v, true)}>
                 <RotateCcw size={15} />
@@ -639,8 +670,9 @@ export function Detail({
                       <strong>
                         {name}
                         {x.favorite && <Heart size={13} fill="currentColor" />}
-                        {!canWatch(x) && <small>{x.transfer ? '传输中' : '待恢复'}</small>}
+                        {!x.transfer && !canWatch(x) && <small>待恢复</small>}
                       </strong>
+                      {x.transfer && <small title={x.transfer.message}>{cinemaTask(x.transfer).text}</small>}
                       <span>{x.name}</span>
                     </button>
                     <div className="episode-time">

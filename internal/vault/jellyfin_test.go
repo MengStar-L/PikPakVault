@@ -52,6 +52,7 @@ func TestJellyfinFindroid(t *testing.T) {
 	}
 	type entry struct {
 		ID, Name, Type, SeasonID, SeriesID string
+		LocationType                       string
 		ImageTags                          map[string]string
 		UserData                           struct {
 			PlaybackPositionTicks int64
@@ -158,6 +159,23 @@ func TestJellyfinFindroid(t *testing.T) {
 	found := do("GET", local, nil, 200)
 	if !strings.Contains(found, `"available":true`) || !strings.Contains(found, "192.168.1.20:8888/movies/") || !strings.Contains(found, "01.mkv") || strings.Contains(found, "private-pass") || strings.Contains(found, dav.URL) || strings.Contains(found, saved) {
 		t.Fatal("invalid local playback response")
+	}
+	j, err := a.Store.NewJob("a", "teldrive_upload", "episode", JobData{NodeIDs: []string{"one"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token = saved
+	if item := list("Shows/"+show.ID+"/Episodes?seasonId="+season.ID, 2)[0]; item.ID != ep.ID || item.LocationType != "Remote" {
+		t.Fatal("WebDAV episode disabled during transfer", item)
+	}
+	token = ""
+	if !strings.Contains(do("GET", local, nil, 200), `"available":true`) {
+		t.Fatal("WebDAV episode missing during transfer")
+	}
+	do("GET", stream, nil, 409)
+	j.State = "completed"
+	if err = a.Store.SaveJob(&j, nil); err != nil {
+		t.Fatal(err)
 	}
 	if do("GET", stream, nil, 206) != "ok" {
 		t.Fatal("stream")

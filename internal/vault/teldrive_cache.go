@@ -111,6 +111,8 @@ func (a *App) downloadTelDrive(ctx context.Context, j *Job, d *JobData, n Node, 
 	if e != nil {
 		return "", e
 	}
+	d.UploadStage = "download"
+	j.Message = "正在读取 TelDrive 下载缓存"
 	if e = a.checkpoint(j, d); e != nil {
 		return "", e
 	}

@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -161,6 +160,11 @@ func (a *App) content(w http.ResponseWriter, r *http.Request) error {
 	if n.Trashed || n.RemoteID == "" || n.Kind == "folder" {
 		return fail(409, "Restore this file before opening it")
 	}
+	if r.URL.Query().Get("part") == "" && isCinemaVideo(n) {
+		if err := a.checkCloudPlayback(account, id); err != nil {
+			return err
+		}
+	}
 	raw := ""
 	depth := 0
 	if token := r.URL.Query().Get("part"); token != "" {
@@ -291,19 +295,32 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	if folder := q.Get("folder"); folder != "" && (a.Store.Get("folder_previews") != "true" || !a.previewAncestor(n, folder, account)) {
 		return fail(404, "Folder preview is not available")
 	}
+	return a.nodeThumbnail(w, r, account, n)
+}
+
+// Both callers validate the node and its scope before consulting the cache.
+func (a *App) nodeThumbnail(w http.ResponseWriter, r *http.Request, account string, n Node) error {
 	file := a.coverFile(n)
-	lock := &a.thumbs.locks[int(filepath.Base(file)[0])%len(a.thumbs.locks)]
-	lock.Lock()
-	defer lock.Unlock()
-	if b, ct := readCover(file); ct != "" {
+	serve := func(b []byte, ct string) error {
 		if a.active() != account {
 			return fail(409, "Thumbnail account changed")
 		}
-		serveThumbnail(w, b, ct)
+		serveThumbnail(w, r, b, ct)
 		return nil
 	}
-	if !available {
+	if b, ct := readCover(file); ct != "" {
+		return serve(b, ct)
+	}
+	if n.RemoteID == "" || (n.State != "present" && n.State != "drift") {
 		return fail(404, "No cached thumbnail")
+	}
+	unlock, e := a.thumbs.locks.acquire(r.Context(), file)
+	if e != nil {
+		return e
+	}
+	defer unlock()
+	if b, ct := readCover(file); ct != "" {
+		return serve(b, ct)
 	}
 	// Existing links usually remain valid for many requests. Refresh metadata
 	// only when absent or when the CDN reports an expired/missing link.
@@ -321,7 +338,7 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 		if account != a.active() {
 			return "", fail(409, "账号已切换")
 		}
-		_, f, err := a.playbackFile(r.Context(), account, n.ID, rawExpired)
+		_, f, err := a.mediaMetadata(r.Context(), account, n.ID, rawExpired, true)
 		if err != nil {
 			return "", err
 		}
@@ -378,10 +395,10 @@ func (a *App) thumbnail(w http.ResponseWriter, r *http.Request) error {
 	if len(b) > 5<<20 {
 		return fail(502, "Thumbnail is too large")
 	}
-	if a.active() != account || (q.Get("folder") != "" && a.Store.Get("folder_previews") != "true") {
+	if a.active() != account || (r.URL.Query().Get("folder") != "" && a.Store.Get("folder_previews") != "true") {
 		return fail(409, "Thumbnail settings or account changed")
 	}
 	a.thumbs.save(file, b)
-	serveThumbnail(w, b, ct)
+	serveThumbnail(w, r, b, ct)
 	return nil
 }

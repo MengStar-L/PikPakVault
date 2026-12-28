@@ -92,7 +92,7 @@ func readFilmCache(tx *sql.Tx) (map[string]filmMatch, error) {
 type catalogSearch struct {
 	mu     sync.Mutex
 	next   map[string]time.Time
-	locks  [16]sync.Mutex
+	locks  cacheLocks
 	client *http.Client
 }
 
@@ -298,16 +298,21 @@ func (a *App) cinemaMatch(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, 200, result)
 	return nil
 }
+func (a *App) cachedFilm(ctx context.Context, key string) (filmMatch, error) {
+	var cached filmMatch
+	var raw string
+	err := a.Store.DB.QueryRowContext(ctx, `SELECT payload,checked,manual FROM cinema_matches WHERE lookup=?`, key).Scan(&raw, &cached.Checked, &cached.Manual)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !decodeFilm(raw, &cached) {
+		return filmMatch{}, nil
+	}
+	return cached, err
+}
+
 func (a *App) matchFilm(ctx context.Context, id string, input matchInput, result *matchResult) error {
 	input.Query = strings.TrimSpace(input.Query)
 	manual := input.Query != ""
 	if utf8.RuneCountInString(input.Query) > 120 || strings.ContainsAny(input.Query, "\r\n") || input.Choose != 0 && !manual {
 		return fail(400, "请输入有效片名")
-	}
-	c := &a.catalog
-
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	v, f, e := a.cinemaItem(ctx, id)
 	if e != nil {
@@ -316,21 +321,21 @@ func (a *App) matchFilm(ctx context.Context, id string, input matchInput, result
 	if !f.Online {
 		return fail(409, "该文件夹已关闭联网匹配")
 	}
+	return a.matchVideo(ctx, v, input, result)
+}
+
+// The caller has checked cinema membership and the folder's online setting.
+func (a *App) matchVideo(ctx context.Context, v cinemaVideo, input matchInput, result *matchResult) error {
+	c := &a.catalog
+	manual := input.Query != ""
 	key := v.lookup()
-	lock := &c.locks[key[0]%16]
-	lock.Lock()
-	defer lock.Unlock()
-	if err := ctx.Err(); err != nil {
+	unlock, err := c.locks.acquire(ctx, key)
+	if err != nil {
 		return err
 	}
-	var cached filmMatch
-	var raw string
-	e = a.Store.DB.QueryRow(`SELECT payload,checked,manual FROM cinema_matches WHERE lookup=?`, key).Scan(&raw, &cached.Checked, &cached.Manual)
-	if e == nil {
-		if !decodeFilm(raw, &cached) {
-			cached = filmMatch{}
-		}
-	} else if !errors.Is(e, sql.ErrNoRows) {
+	defer unlock()
+	cached, e := a.cachedFilm(ctx, key)
+	if e != nil {
 		return e
 	}
 	reason := cached.Reason

@@ -154,6 +154,12 @@ func (c *playbackLinks) get(ctx context.Context, key playbackKey, force bool, fe
 }
 
 func (a *App) playbackFile(ctx context.Context, account, id string, force bool) (Node, pikpak.File, error) {
+	return a.mediaMetadata(ctx, account, id, force, false)
+}
+
+// A thumbnail needs just the normal FETCH response. It can reuse a warm
+// playback lookup, but must never replace renditions with a FETCH-only result.
+func (a *App) mediaMetadata(ctx context.Context, account, id string, force, thumbnailOnly bool) (Node, pikpak.File, error) {
 	n, e := a.Store.Node(id, account)
 	if e != nil {
 		return n, pikpak.File{}, e
@@ -173,11 +179,11 @@ func (a *App) playbackFile(ctx context.Context, account, id string, force bool) 
 	}
 	real, _ := client.(*pikpak.Client)
 	key := playbackKey{account, id, n.RemoteID, n.State, n.Revision, n.Checked, real}
-	f, e := a.playback.get(ctx, key, force, func() (pikpak.File, error) {
+	fetch := func() (pikpak.File, error) {
 		get := client.Get
 		if source, ok := client.(interface {
 			Playback(context.Context, string) (pikpak.File, error)
-		}); ok && isCinemaVideo(n) {
+		}); ok && !thumbnailOnly && isCinemaVideo(n) {
 			get = source.Playback
 		}
 		remote, err := get(ctx, n.RemoteID)
@@ -187,9 +193,24 @@ func (a *App) playbackFile(ctx context.Context, account, id string, force bool) 
 		if remote.Trashed || remote.ID != n.RemoteID || !compatible(n, remote) {
 			return pikpak.File{}, fail(409, "云端文件已移除或内容发生变化")
 		}
-		normalizeMedia(&remote)
+		if !thumbnailOnly {
+			normalizeMedia(&remote)
+		}
 		return remote, nil
-	})
+	}
+	var f pikpak.File
+	if thumbnailOnly {
+		a.playback.mu.Lock()
+		if hit := a.playback.entries[key]; !force && hit != nil && hit.ready == nil && time.Now().Before(hit.until) {
+			f = hit.file
+		}
+		a.playback.mu.Unlock()
+		if f.Thumbnail == "" {
+			f, e = fetch()
+		}
+	} else {
+		f, e = a.playback.get(ctx, key, force, fetch)
+	}
 	if e != nil {
 		return n, f, e
 	}

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   canWatch,
+  cinemaTask,
+  cinemaRefreshInterval,
   clockTime,
   coverSource,
   groupShows,
@@ -28,6 +30,37 @@ const video = (id, season, episode, extra = {}) => ({
   state: 'present',
   created: 0,
   ...extra,
+})
+
+test('影视库展示任务状态和任务进度，按活跃程度刷新', () => {
+  const t = { kind: 'teldrive_upload', state: 'running', progress: 42 }
+  assert.equal(cinemaTask(t).text, '上传中 · 42%')
+  for (const [stage, label] of Object.entries({
+    prepare: '准备下载', download: '下载中', verify: '校验中', upload: '上传中', check: '核对中',
+  })) {
+    assert.equal(cinemaTask({ ...t, stage }).label, label)
+    assert.equal(cinemaTask({ ...t, stage, state: 'paused' }).label, '已暂停')
+  }
+  assert.equal(cinemaTask({...t, kind:'recover'}).text, '恢复中 · 42%')
+  assert.equal(cinemaTask({...t, kind:'import'}).label, '转存中')
+  assert.equal(cinemaTask({...t, state:'waiting', wait_reason:'disk_space'}).label, '等待磁盘空间')
+  for (const [state, label] of Object.entries({
+    queued:'排队中', waiting:'云端处理中', retry:'等待重试', paused:'已暂停',
+    failed:'失败', partial:'部分完成', attention:'需要处理',
+  })) assert.equal(cinemaTask({...t,state}).text, label + ' · 42%')
+  assert.equal(cinemaTask({...t, state:'partial', progress:100}).text, '部分完成 · 100%')
+  assert.equal(cinemaRefreshInterval([{}]), false)
+  assert.equal(cinemaRefreshInterval([{transfer:{state:'paused'}}]), 20000)
+  assert.equal(cinemaRefreshInterval([{transfer:{state:'failed'}},{transfer:t}]), 5000)
+})
+
+test('任务未完成仍可尝试 WebDAV，未映射或大小未知时只查看任务', () => {
+  const v = video('1',1,1,{ webdav:true, size:1234, transfer:{ job_id:'a',state:'paused' } })
+  assert.equal(canWatch(v),true)
+  assert.equal(playLabel(v),'用 WebDAV 播放')
+  assert.equal(playLabel({...v,position:4}),'用 WebDAV 继续播放')
+  assert.equal(playLabel({...v,size:0}),'查看任务')
+  assert.equal(playLabel({...v,webdav:false}),'查看任务')
 })
 
 test('剧集按季和集排序，恢复最近一次播放的位置，看完后提示下一集', () => {

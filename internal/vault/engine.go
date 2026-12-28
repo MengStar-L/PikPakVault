@@ -181,6 +181,7 @@ type TransferState struct {
 	Started         int64           `json:"started"`
 }
 type JobData struct {
+	UploadStage    string                     `json:"upload_stage,omitempty"`
 	ScanReport     []scanGroup                `json:"scan_report,omitempty"`
 	WaitReason     string                     `json:"wait_reason,omitempty"`
 	WaitSpace      *diskSpaceWait             `json:"wait_space,omitempty"`
@@ -318,6 +319,7 @@ func (a *App) Execute(ctx context.Context, j *Job) {
 	var c pikpak.Provider
 	e = json.Unmarshal(j.Data, &d)
 	d.init()
+	d.UploadStage = ""
 	if e == nil {
 		e = a.recheckDownloadSpace(j, &d)
 	}

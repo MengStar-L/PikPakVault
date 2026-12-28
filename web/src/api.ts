@@ -1,4 +1,4 @@
-export type FileTransfer = { job_id: string; state: string; wait_reason?: string; progress: number; message: string }
+export type FileTransfer = { job_id: string; kind?: string; stage?: string; state: string; wait_reason?: string; progress: number; message: string }
 export type FileNode = { parent_path?:string; child_count?: number; folder_previews?: {id:string;url:string}[]; transfer?: FileTransfer; id: string; parent_id: string; name: string; kind: string; size: number; hash: string; mime: string; source_id: string; source_path: string; source_key: string; favorite: boolean; trashed: boolean; created: number; modified: number; opened: number; played_at?: number; position: number; duration?:number; watched?:boolean; revision: number; state: string; remote_id?: string; thumbnail?: string; checked: number }
 export type Account = { id: string; name: string; identity: string; root_id: string; status: string; error: string; verification_url: string; quota_limit: number; quota_used: number; verification_pending?: boolean }
 export type Job = { id: string; account_id: string; kind: string; lane?: 'cloud' | 'teldrive'; wait_reason?: string; title: string; state: string; progress: number; message: string; attempts: number; next_run: number; created: number }
@@ -25,9 +25,4 @@ export function dateTime(value: number) {
 }
 export function date(value: number) { return value ? new Date(value * 1000).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', year: 'numeric' }) : '—' }
 export function fileType(file: FileNode) { if (file.kind === 'folder') return 'folder'; if (file.mime.startsWith('video/') || /\.(mp4|mkv|mov|avi|webm|m4v|ts|m2ts|wmv|flv|mpg|mpeg|rmvb|ogv|3gp)$/i.test(file.name)) return 'video'; if (file.mime.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|avif)$/i.test(file.name)) return 'image'; if (file.mime.startsWith('audio/') || /\.(mp3|flac|wav|m4a|ogg)$/i.test(file.name)) return 'audio'; if (/\.(zip|7z|rar|tar|gz)$/i.test(file.name)) return 'archive'; return 'document' }
-export const stateLabels: Record<string, string> = { present: '已保存', missing: '远端缺失', unbound: '待恢复', drift: '路径有变化', conflict: '内容冲突', unknown: '待检查', pending: '处理中', trashed: '回收站', queued: '排队中', running: '进行中', waiting: '云端处理中', waiting_space: '等待磁盘空间', retry: '等待重试', paused: '已暂停', attention: '需要处理', partial: '部分完成', failed: '失败', completed: '已完成', cancelled: '已取消', ready: '可用', unverified: '待验证', verification_required: '需要安全验证', blocked: '已限制 / 冻结', auth_required: '登录失效', quota_exceeded: '空间不足', error: '连接异常' }
-
-// The durable scheduler state stays waiting; the reason only changes its label.
-export function jobDisplayState(job: { state: string; wait_reason?: string }) {
-  return job.state === 'waiting' && job.wait_reason === 'disk_space' ? 'waiting_space' : job.state
-}
+export { stateLabels, jobDisplayState } from './jobState'

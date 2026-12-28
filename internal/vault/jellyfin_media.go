@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -18,24 +19,49 @@ func (a *App) jfMedia(w http.ResponseWriter, r *http.Request, s jfSession, scope
 	if s.account == "" || s.account != a.active() {
 		return fail(409, "账号已切换")
 	}
-	r.SetPathValue("id", node)
-	q := url.Values{"account": {s.account}, "proxy": {"1"}, "cinema": {"1"}}
-	r.URL.RawQuery = q.Encode()
 	if scope == "stream" {
+		r.SetPathValue("id", node)
+		r.URL.RawQuery = url.Values{"account": {s.account}, "proxy": {"1"}}.Encode()
 		return a.content(w, r)
 	}
+	r.URL.RawQuery = ""
 	if folder.Online {
-		var result matchResult
-		if a.matchFilm(r.Context(), node, matchInput{}, &result) == nil && result.Metadata != nil {
-			if b, ct := a.jfPoster(r.Context(), result.Metadata.Poster); ct != "" && a.active() == s.account {
-				serveThumbnail(w, b, ct)
-				return nil
+		if b, ct := a.jfArtwork(r.Context(), v); ct != "" {
+			if a.active() != s.account {
+				return fail(409, "账号已切换")
 			}
+			serveThumbnail(w, r, b, ct)
+			return nil
 		}
 	}
-	q.Set("remote", v.RemoteID)
-	r.URL.RawQuery = q.Encode()
-	return a.thumbnail(w, r)
+	return a.nodeThumbnail(w, r, s.account, v.Node)
+}
+
+func (a *App) jfArtwork(ctx context.Context, v cinemaVideo) ([]byte, string) {
+	// Don't queue cache hits behind a manual search or another poster fetch.
+	cached, err := a.cachedFilm(ctx, v.lookup())
+	if err != nil {
+		return nil, ""
+	}
+	known := cached.valid() && (cached.Info != nil || cached.Reason != "")
+	if known && (cached.Info == nil || cached.Info.Poster == "") {
+		return nil, ""
+	}
+	// Keep the online poster first, but bound the combined lookup and download
+	// time when a previous thumbnail can be shown without contacting PikPak.
+	if stat, err := os.Stat(a.coverFile(v.Node)); err == nil && usableCover(stat) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 1500*time.Millisecond)
+		defer cancel()
+	}
+	if known {
+		return a.jfPoster(ctx, cached.Info.Poster)
+	}
+	var result matchResult
+	if a.matchVideo(ctx, v, matchInput{}, &result) != nil || result.Metadata == nil {
+		return nil, ""
+	}
+	return a.jfPoster(ctx, result.Metadata.Poster)
 }
 func (a *App) jfPoster(ctx context.Context, raw string) ([]byte, string) {
 	if safePoster(raw) == "" {
@@ -43,9 +69,14 @@ func (a *App) jfPoster(ctx context.Context, raw string) ([]byte, string) {
 	}
 	id := tokenHash("poster:" + raw)
 	file := filepath.Join(a.Store.Dir, "cover-cache", id+".img")
-	lock := &a.thumbs.locks[id[0]%32]
-	lock.Lock()
-	defer lock.Unlock()
+	if b, ct := readCover(file); ct != "" {
+		return b, ct
+	}
+	unlock, err := a.thumbs.locks.acquire(ctx, file)
+	if err != nil {
+		return nil, ""
+	}
+	defer unlock()
 	if b, ct := readCover(file); ct != "" {
 		return b, ct
 	}

@@ -629,6 +629,7 @@ func (a *App) uploadTelDrive(ctx context.Context, c pikpak.Provider, j *Job, d *
 	}
 	var cached *os.File
 	if !session.Sent {
+		d.UploadStage = "prepare"
 		j.Message = "正在准备 aria2 下载缓存"
 		if e = a.checkpoint(j, d); e != nil {
 			return e
@@ -642,6 +643,7 @@ func (a *App) uploadTelDrive(ctx context.Context, c pikpak.Provider, j *Job, d *
 			return e
 		}
 		defer cached.Close()
+		d.UploadStage = "verify"
 		j.Message = "下载完成，正在校验本地文件指纹"
 		if e = a.checkpoint(j, d); e != nil {
 			return e
@@ -677,6 +679,7 @@ func (a *App) uploadTelDrive(ctx context.Context, c pikpak.Provider, j *Job, d *
 		}
 	}
 	n.Hash = u.GCID
+	d.UploadStage = "check"
 	if u.Attempted && u.RemoteID == "" {
 		files, e := listAll(ctx, c, u.Parent)
 		if e != nil {
@@ -726,6 +729,7 @@ func (a *App) uploadTelDrive(ctx context.Context, c pikpak.Provider, j *Job, d *
 		}
 		u.Parent, u.Name, u.Attempted = parent, n.Name, true
 		j.Progress = 30
+		d.UploadStage = "upload"
 		j.Message = "申请 PikPak 上传凭证"
 		if e = a.checkpoint(j, d); e != nil {
 			return e
@@ -761,6 +765,7 @@ func (a *App) uploadTelDrive(ctx context.Context, c pikpak.Provider, j *Job, d *
 		return block("已找到未完成的远端文件，但上传凭证响应丢失；请先在 PikPak 核对该文件")
 	}
 	if !session.Sent {
+		d.UploadStage = "upload"
 		read := func(ctx context.Context, offset, length int64) ([]byte, error) {
 			if e := a.checkpoint(j, d); e != nil {
 				return nil, e
@@ -802,6 +807,11 @@ func (a *App) uploadTelDrive(ctx context.Context, c pikpak.Provider, j *Job, d *
 		if e = uploader.ContinueUpload(ctx, &session, n.Size, read, save); e != nil {
 			return e
 		}
+	}
+	d.UploadStage = "check"
+	j.Message = "正在核对 PikPak 保存结果"
+	if e = a.checkpoint(j, d); e != nil {
+		return e
 	}
 	f, e := c.Get(ctx, u.RemoteID)
 	if e != nil {

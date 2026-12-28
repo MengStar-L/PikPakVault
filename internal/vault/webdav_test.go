@@ -119,6 +119,115 @@ func TestDAVTwoRoots(t *testing.T) {
 	}
 }
 
+func TestDAVTransferPlayback(t *testing.T) {
+	a, drive, h := playbackFixture(t)
+	var mismatch atomic.Bool
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "HEAD" || r.URL.Path != "/movie.mp4" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		probes.Add(1)
+		w.Header().Set("Content-Length", "10")
+		if mismatch.Load() {
+			w.Header().Set("Content-Length", "9")
+		}
+	}))
+	defer server.Close()
+	d := davInput{Enabled: true, URL: server.URL, Direct: "http://192.168.1.1:5000/"}
+	if w := request(t, h, "PUT", "/api/v1/cinema/folders/root", map[string]any{"kind": "movies", "webdav": d}, "test-csrf"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	j, err := a.Store.NewJob("a", "teldrive_upload", "Movie", JobData{NodeIDs: []string{"movie"}, WaitReason: "disk_space", UploadStage: "download"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string, status int) string {
+		t.Helper()
+		w := request(t, h, "GET", "/api/v1/"+path, nil, "")
+		if w.Code != status {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	const local = "files/movie/media?account=a&webdav=1&localOnly=1"
+	for _, state := range []string{"running", "waiting", "paused", "failed", "completed"} {
+		j.State, j.Progress, j.Message = state, 17, "aria2 下载"
+		if err = a.Store.SaveJob(&j, nil); err != nil {
+			t.Fatal(err)
+		}
+		before := probes.Load()
+		var lib cinemaResult
+		if err = json.Unmarshal([]byte(get("cinema", 200)), &lib); err != nil || len(lib.Items) != 1 || probes.Load() != before {
+			t.Fatal("invalid library or unsolicited probe", err)
+		}
+		transfer := lib.Items[0].Transfer
+		if state == "completed" {
+			if transfer != nil {
+				t.Fatal("finished job still visible")
+			}
+			break
+		}
+		if transfer == nil || transfer.Kind != j.Kind || transfer.JobID != j.ID || transfer.State != state || transfer.Progress != 17 || transfer.WaitReason != j.WaitReason || (transfer.Stage == "download") != (state == "running") {
+			t.Fatalf("bad transfer: %+v", transfer)
+		}
+		mismatch.Store(false)
+		if !strings.Contains(get(local, 200), d.Direct+"movie.mp4") {
+			t.Fatal("local playback unavailable", state)
+		}
+		mismatch.Store(true)
+		get(local, 409)
+		get("files/movie/media?account=a&webdav=1", 409)
+		get("files/movie/media?account=a", 409)
+		get("files/movie/content?proxy=1&account=a", 409)
+		if drive.calls["get"] != 0 {
+			t.Fatal("attempted unfinished cloud playback")
+		}
+	}
+	get(local, 409)
+	if !strings.Contains(get("files/movie/media?account=a&webdav=1", 200), "media.example.test") {
+		t.Fatal("normal cloud fallback not restored")
+	}
+}
+
+func TestDAVUnboundEpisodeDuringBatchRecovery(t *testing.T) {
+	a, call, list := newCinemaTest(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "HEAD" || r.URL.Path != "/晨光/Season 02/01.mkv" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Length", "17179869184")
+	}))
+	defer server.Close()
+	d := davInput{Enabled: true, URL: server.URL, Direct: "http://192.168.1.1:5000/"}
+	call("PUT", "cinema/folders/library", map[string]any{"kind": "auto", "webdav": d}, 200)
+	j, err := a.Store.NewJob("a", "recover", "batch", JobData{NodeIDs: []string{"show"}, Done: map[string]bool{"two": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.State, j.Progress = "partial", 100
+	if err = a.Store.SaveJob(&j, nil); err != nil {
+		t.Fatal(err)
+	}
+	items := map[string]cinemaVideo{}
+	for _, v := range list().Items {
+		items[v.ID] = v
+	}
+	if v := items["one"]; v.RemoteID != "" || v.Transfer == nil || v.Transfer.Kind != "recover" || v.Transfer.Progress != 100 || v.Transfer.State != "partial" {
+		t.Fatal("expected partial recovery for the unbound episode", v)
+	}
+	if items["two"].Transfer != nil || a.checkCloudPlayback("a", "two") != nil || a.checkCloudPlayback("b", "one") != nil {
+		t.Fatal("batch blocked a completed item or another account")
+	}
+	if body := call("GET", "files/one/media?webdav=1&localOnly=1&account=a", nil, 200); !strings.Contains(body, d.Direct) {
+		t.Fatal("unbound episode was not playable from WebDAV")
+	}
+	call("PATCH", "files/one/position", map[string]any{"position": 123, "duration": 600}, 200)
+	if n, err := a.Store.Node("one", "a"); err != nil || n.Position != 123 || n.RemoteID != "" {
+		t.Fatal("playback changed binding or lost position", n, err)
+	}
+}
+
 func TestDAVFallback(t *testing.T) {
 	for _, tc := range []struct {
 		code int

@@ -37,7 +37,6 @@ const recoveryNeededSQL = `(b.state IS NULL OR b.state IN ('missing','drift','co
 
 type nodeJob struct {
 	FileTransfer
-	Kind  string
 	Exact bool
 }
 
@@ -50,7 +49,8 @@ type rowsQuerier interface {
 // two legacy recovery jobs from waiting on each other.
 func nodeJobs(q rowsQuerier, account string) (map[string]nodeJob, error) {
 	rows, err := q.Query(resourceJobsCTE+`SELECT r.node_id,j.id,j.kind,j.state,j.progress,j.message,COALESCE(json_extract(j.data,'$.exact_nodes'),0),
-		CASE WHEN j.state='waiting' AND json_extract(j.data,'$.wait_reason')='disk_space' THEN 'disk_space' ELSE '' END
+		CASE WHEN j.state='waiting' AND json_extract(j.data,'$.wait_reason')='disk_space' THEN 'disk_space' ELSE '' END,
+		CASE WHEN j.kind='teldrive_upload' AND j.state='running' AND j.message<>'' THEN COALESCE(json_extract(j.data,'$.upload_stage'),'') ELSE '' END
 		FROM resource_jobs r JOIN unfinished_jobs j ON j.id=r.job_id
 		ORDER BY CASE WHEN j.kind='recover' THEN 1 ELSE 0 END,j.created,
 		COALESCE(NULLIF(json_extract(j.data,'$.operation_id'),''),j.id),j.id`, account)
@@ -62,15 +62,29 @@ func nodeJobs(q rowsQuerier, account string) (map[string]nodeJob, error) {
 	for rows.Next() {
 		var id string
 		var j nodeJob
-		if err = rows.Scan(&id, &j.JobID, &j.Kind, &j.State, &j.Progress, &j.Message, &j.Exact, &j.WaitReason); err != nil {
+		if err = rows.Scan(&id, &j.JobID, &j.Kind, &j.State, &j.Progress, &j.Message, &j.Exact, &j.WaitReason, &j.Stage); err != nil {
 			return nil, err
 		}
-		j.Progress = min(max(j.Progress, 0), 99)
+		// A partial recovery can have checked every item and still need attention.
+		j.Progress = min(max(j.Progress, 0), 100)
 		if _, ok := out[id]; !ok {
 			out[id] = j
 		}
 	}
 	return out, rows.Err()
+}
+
+// Do not send a player to an unfinished cloud upload when a LAN probe fails.
+// As in the catalogue, a completed item in a batch recovery is released early.
+func (a *App) checkCloudPlayback(account, id string) error {
+	var busy bool
+	if err := a.Store.DB.QueryRow(resourceJobsCTE+`SELECT EXISTS(SELECT 1 FROM resource_jobs WHERE node_id=?)`, account, id).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return fail(409, "云端任务尚未完成，请查看任务或重试 WebDAV")
+	}
+	return nil
 }
 
 // Ordinary path jobs do not own an upload ticket. Only queued/running or

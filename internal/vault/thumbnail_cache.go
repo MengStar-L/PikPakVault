@@ -1,6 +1,9 @@
 package vault
 
 import (
+	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -11,10 +14,35 @@ import (
 	"time"
 )
 
+// Coalesce requests for the same file or title only. A slow network request
+// must not hold up an unrelated cover. Entries live only while in use.
+type cacheLocks struct{ active sync.Map }
+
+func (l *cacheLocks) acquire(ctx context.Context, key string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		done := make(chan struct{})
+		other, busy := l.active.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				l.active.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-other.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // Only cache small image responses. Video payloads and expiring CDN URLs never
 // enter this directory or the backup database.
 type thumbnailCache struct {
-	locks  [32]sync.Mutex
+	locks  cacheLocks
 	prune  sync.Mutex
 	writes int
 }
@@ -34,6 +62,9 @@ func imageType(b []byte) string {
 	}
 	return ""
 }
+func usableCover(stat os.FileInfo) bool {
+	return stat.Mode().IsRegular() && stat.Size() > 0 && stat.Size() <= 5<<20 && time.Since(stat.ModTime()) <= 30*24*time.Hour
+}
 func readCover(file string) ([]byte, string) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -41,7 +72,7 @@ func readCover(file string) ([]byte, string) {
 	}
 	defer f.Close()
 	stat, err := f.Stat()
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 5<<20 || time.Since(stat.ModTime()) > 30*24*time.Hour {
+	if err != nil || !usableCover(stat) {
 		return nil, ""
 	}
 	b, e := io.ReadAll(io.LimitReader(f, 5<<20))
@@ -96,10 +127,16 @@ func (c *thumbnailCache) save(file string, b []byte) {
 	}
 }
 
-func serveThumbnail(w http.ResponseWriter, b []byte, ct string) {
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+func serveThumbnail(w http.ResponseWriter, r *http.Request, b []byte, ct string) {
+	tag := fmt.Sprintf(`"%x"`, sha256.Sum256(b))
+	w.Header().Set("ETag", tag)
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("Vary", "Cookie")
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	_, _ = w.Write(b)
 }

@@ -249,6 +249,15 @@ func TestTelDriveScanUploadDeduplicateRecoverAcrossAccounts(t *testing.T) {
 		t.Fatal(j)
 	}
 	j := tdUploadJob(t, a, "a")
+	id := stableNode(m.ID, "movie")
+	assertStage := func(stage string) {
+		jobs, err := nodeJobs(a.Store.DB, "a")
+		if err != nil || jobs[id].Stage != stage || jobs[id].State != "running" {
+			t.Errorf("expected stage %s, got %+v (%v)", stage, jobs[id], err)
+		}
+	}
+	td.onDownload = func() { assertStage("download") }
+	drive.beforeContent = func() { assertStage("upload") }
 	a.Execute(context.Background(), &j)
 	if j.State != "completed" || drive.data != td.body {
 		t.Fatal(j, drive.data)

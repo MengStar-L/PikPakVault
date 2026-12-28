@@ -12,6 +12,8 @@ import (
 
 type FileTransfer struct {
 	JobID      string `json:"job_id"`
+	Kind       string `json:"kind,omitempty"`
+	Stage      string `json:"stage,omitempty"`
 	State      string `json:"state"`
 	WaitReason string `json:"wait_reason,omitempty"`
 	Progress   int    `json:"progress"`
@@ -24,7 +26,7 @@ type FileTransfer struct {
 // cannot produce a duplicate or an empty gap in the same response.
 func fileTransfers(tx *sql.Tx, account, parent string, q url.Values) ([]Node, map[string]*FileTransfer, error) {
 	bySource := map[string]*FileTransfer{}
-	rows, err := tx.Query(`SELECT j.id,j.title,j.state,j.progress,j.message,j.created,j.updated,j.data,s.kind,s.manifest
+	rows, err := tx.Query(`SELECT j.id,j.title,j.state,j.progress,j.message,j.created,j.updated,j.data,j.kind,s.manifest
 		FROM jobs j JOIN sources s ON s.id=json_extract(j.data,'$.source_id')
 		JOIN nodes target ON target.id=COALESCE(NULLIF(json_extract(j.data,'$.parent_id'),''),'root') AND target.trashed=0
 		WHERE j.account_id=? AND j.kind IN ('import','teldrive_upload') AND j.state NOT IN ('completed','cancelled') ORDER BY j.created,j.id`, account)
@@ -34,8 +36,8 @@ func fileTransfers(tx *sql.Tx, account, parent string, q url.Values) ([]Node, ma
 	var candidates []Node
 	for rows.Next() {
 		var j Job
-		var data, kind, manifest string
-		if err = rows.Scan(&j.ID, &j.Title, &j.State, &j.Progress, &j.Message, &j.Created, &j.Updated, &data, &kind, &manifest); err != nil {
+		var data, manifest string
+		if err = rows.Scan(&j.ID, &j.Title, &j.State, &j.Progress, &j.Message, &j.Created, &j.Updated, &data, &j.Kind, &manifest); err != nil {
 			break
 		}
 		var d JobData
@@ -45,7 +47,7 @@ func fileTransfers(tx *sql.Tx, account, parent string, q url.Values) ([]Node, ma
 		if d.ParentID == "" {
 			d.ParentID = "root"
 		}
-		transfer := &FileTransfer{JobID: j.ID, State: j.State, Progress: min(max(j.Progress, 0), 99), Message: j.Message}
+		transfer := &FileTransfer{JobID: j.ID, Kind: j.Kind, Stage: d.UploadStage, State: j.State, Progress: min(max(j.Progress, 0), 100), Message: j.Message}
 		if j.State == "waiting" && d.WaitReason == "disk_space" {
 			transfer.WaitReason = d.WaitReason
 		}

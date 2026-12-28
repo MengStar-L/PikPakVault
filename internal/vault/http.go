@@ -1715,10 +1715,19 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) error {
 					"options": []map[string]any{{"id": "", "url": f.direct, "original": true, "label": "WebDAV 原画"}}})
 				return nil
 			}
+			if q.Get("localOnly") == "1" {
+				return fail(409, "WebDAV 未找到路径和大小都匹配的副本，或检查地址暂时无法访问")
+			}
 			if f.video.RemoteID == "" || (f.video.State != "present" && f.video.State != "drift" && f.video.State != "unknown") {
 				return fail(409, "WebDAV 没有可播放的副本，PikPak 文件需要恢复")
 			}
 		}
+	}
+	if q.Get("localOnly") == "1" {
+		return fail(409, "WebDAV 映射或文件大小不可用，请刷新影视库")
+	}
+	if e := a.checkCloudPlayback(account, r.PathValue("id")); e != nil {
+		return e
 	}
 	n, f, e := a.playbackFile(r.Context(), account, r.PathValue("id"), q.Get("refresh") == "1")
 	if e != nil {

@@ -26,7 +26,7 @@ import { davEndpoint, emptyDAV, rememberDAV, clearDAV, type DavConfig } from './
 import { Confirm, EmptyState, ErrorState, IconButton, Loading, Modal } from './components'
 import { MediaViewer, RecoveryDialog } from './dialogs'
 import { TaskDetail } from './TaskDetail'
-import { canWatch, groupShows, nextEpisode, sections, viewingRows, browseShows, libraryName } from './cinemaModel'
+import { canWatch, cinemaRefreshInterval, groupShows, nextEpisode, sections, viewingRows, browseShows, libraryName } from './cinemaModel'
 import type { Collection, FilmInfo, Library, Show, Video, Section } from './cinemaModel'
 import { Detail, Shelf, LibraryTile, FilmCard } from './CinemaBrowse'
 import './cinema.css'
@@ -139,7 +139,7 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
                   placeholder={initial.webdav ? '不修改请留空' : 'WebDAV 密码'} onChange={e => changeDAV({password:e.target.value})} />
               </label>
             </div>
-            <small>两个地址指向同一文件夹。按相对路径和大小匹配，内网不可用时自动切回 PikPak。</small>
+            <small>两个地址指向同一文件夹。按相对路径和大小匹配，内网不可用时可回退到已保存的 PikPak 文件。</small>
             {!window.isSecureContext && <small className="danger-text">请用 HTTPS 打开 Vault，当前网页无法启用直连。</small>}
             {dav.direct.trim().startsWith('http://') && <small className="danger-text">HTTP 在局域网内明文传输密码。建议使用 HTTPS，部分浏览器会阻止 HTTP 直连。</small>}
             <div className="dav-test">
@@ -282,7 +282,13 @@ export default function CinemaPage({ account }: { account: string }) {
     setRetryKeys(new Set())
   }, [account])
   const client = useQueryClient()
-  const q = useQuery({ queryKey: ['cinema', account], queryFn: () => api<Library>('/cinema'), staleTime: 0 })
+  const q = useQuery({
+    queryKey: ['cinema', account],
+    queryFn: ({signal}) => api<Library>('/cinema', undefined, 'GET', {signal}),
+    staleTime: 0,
+    refetchInterval: query => cinemaRefreshInterval(query.state.data?.items),
+    refetchIntervalInBackground: false,
+  })
   const data = q.data
   const addID = params.get('add')
   useEffect(() => {
@@ -295,7 +301,7 @@ export default function CinemaPage({ account }: { account: string }) {
   const collection = folders.find((f) => f.id === folder)
   const shows = useMemo(() => {
     const videos = (data?.items || []).map((v) => {
-      if (!v.lookup) return v
+      if (!v.lookup) return { ...v, artVersion }
       return {
         ...v,
         matched: !!failures[v.lookup] || (v.matched && !retryKeys.has(v.lookup)),
@@ -460,9 +466,10 @@ export default function CinemaPage({ account }: { account: string }) {
     )
   }
   function play(v: Video, start = false) {
-    if (v.transfer) setTask(v.transfer.job_id)
-    else if (!canWatch(v)) setRecover([v.id])
-    else {
+    if (!canWatch(v)) {
+      if (v.transfer) setTask(v.transfer.job_id)
+      else setRecover([v.id])
+    } else {
       setFromStart(start)
       setPlayer(v)
     }
@@ -542,6 +549,7 @@ export default function CinemaPage({ account }: { account: string }) {
         key={s.key}
         account={account}
         show={s}
+        onTask={setTask}
         open={open}
         play={play}
         wide={wide}
@@ -555,7 +563,7 @@ export default function CinemaPage({ account }: { account: string }) {
     <div className="scroll-page cinema" ref={top}>
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !data ? (
         <ErrorState error={q.error} retry={() => void q.refetch()} />
       ) : !folders.length ? (
         <div className="cinema-empty">
@@ -577,6 +585,7 @@ export default function CinemaPage({ account }: { account: string }) {
             key={selected.key}
             show={selected}
             video={chosen}
+            onTask={setTask}
             account={account}
             back={back}
             play={play}
@@ -802,7 +811,8 @@ export default function CinemaPage({ account }: { account: string }) {
         <MediaViewer
           key={account + ':' + player.id}
           account={account}
-          file={player}
+          file={data?.items.find(v => v.id === player.id) ?? player}
+          onTask={(id) => { setPlayer(null); setTask(id) }}
           onRecover={() => { setPlayer(null); setRecover([player.id]) }}
           autoPlay
           fromStart={fromStart}
@@ -824,7 +834,7 @@ export default function CinemaPage({ account }: { account: string }) {
         />
       )}
       <RecoveryDialog ids={recover} onClose={() => setRecover(null)} />
-      {task && <TaskDetail jobID={task} onClose={() => setTask(null)} />}
+      {task && <TaskDetail jobID={task} onClose={() => { setTask(null); void q.refetch() }} />}
     </div>
   )
 }

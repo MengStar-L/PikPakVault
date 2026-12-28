@@ -1,4 +1,5 @@
-import type { FileNode } from './api'
+import type { FileNode, FileTransfer } from './api'
+import { jobDisplayState, stateLabels } from './jobState.ts'
 export type Collection = {
   id: string
   path: string
@@ -110,10 +111,39 @@ export function displayName(v: Video) {
   return v.metadata?.name || v.title || v.name
 }
 export function canWatch(v: Video) {
-  return !v.transfer && (!!v.webdav || (!!v.remote_id && ['present', 'drift', 'unknown'].includes(v.state)))
+  if (v.transfer) return !!v.webdav && v.size > 0
+  return !!v.webdav || (!!v.remote_id && ['present', 'drift', 'unknown'].includes(v.state))
+}
+
+const runningLabels: Record<string, string> = {
+  recover: '恢复中', teldrive_upload: '上传中', import: '转存中', sync: '同步中',
+}
+const uploadStages: Record<string, string> = {
+  prepare: '准备下载', download: '下载中', verify: '校验中', upload: '上传中', check: '核对中',
+}
+export function cinemaTask(t: FileTransfer) {
+  const state = jobDisplayState(t)
+  const stage = t.kind === 'teldrive_upload' && t.stage ? uploadStages[t.stage] : undefined
+  const label = (state === 'running' && (stage || runningLabels[t.kind || ''])) || stateLabels[state] || state
+  const percent = Math.max(0, Math.min(100, t.progress || 0))
+  const tone = ['attention', 'failed', 'partial'].includes(state) ? 'error'
+    : state === 'running' ? 'active' : state === 'paused' ? 'paused' : 'waiting'
+  return { label, percent, tone, text: `${label} · ${percent}%` }
+}
+
+// SSE covers newly created jobs. Poll as a fallback while a transfer is visible,
+// including paused and failed tasks that can be resumed on another device.
+export function cinemaRefreshInterval(items: Video[] = []) {
+  let interval: number | false = false
+  for (const item of items) {
+    if (!item.transfer) continue
+    if (['running', 'queued', 'waiting', 'retry'].includes(item.transfer.state)) return 5000
+    interval = 20000
+  }
+  return interval
 }
 export function playLabel(v: Video) {
-  if (v.transfer) return '查看任务'
+  if (v.transfer) return canWatch(v) ? (v.position && !v.watched ? '用 WebDAV 继续播放' : '用 WebDAV 播放') : '查看任务'
   if (!canWatch(v)) return '恢复文件'
   if (v.watched) return '重新播放'
   return v.position ? '继续播放' : '播放'

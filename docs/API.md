@@ -26,7 +26,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/files/action` | `{account_id,ids,action,name?,parent_id?,favorite?,batch?,revisions?}`。支持 rename/move/favorite/trash/restore/purge。purge 先传 `preview:true` 获取 paths、folders、files、snapshot，再传 `confirm:true` 和 snapshot。批处理返回 succeeded、skipped 和按 ID 列出的 failed。 |
 | POST `/files/{id}/played` | 在播放器开始播放或调用外部播放器时记录 `played_at`，打开预览不计入播放 |
 | PATCH `/files/{id}/position` | `{position,duration?,ended?}`，时间单位为秒。`ended=true` 标记看完并清空续播位置。正数进度恢复为观看中。 |
-| GET `/cinema` | 返回 `account_id,folders,items,metadata`。`items[].lookup` 关联共享资料，`matched=false` 表示需要查询或刷新。仅遍历本地已管理节点。 |
+| GET `/cinema` | 返回 `account_id,folders,items,metadata`。`items[].lookup` 关联共享资料，`matched=false` 表示需要查询或刷新。未结束的关联任务见 `items[].transfer`，包含 `job_id,kind,state,progress,message` 及可选的 `stage,wait_reason`。TelDrive 阶段为 `prepare/download/verify/upload/check`，进度为任务总百分比。仅遍历本地已管理节点，不探测 WebDAV。 |
 | PUT `/cinema/folders/{id}` | `{kind,online,webdav?}`，类型为 `auto`、`movies` 或 `series`。可选 `webdav: {enabled:true,url,direct,username,password}`。url 为外部检查目录，direct 为内部播放目录。省略 webdav 保留映射，`{enabled:false}` 清除映射。仅在检查地址及用户名未变时支持留空沿用密码。 |
 | GET `/cinema/folders/{id}/webdav` | 读取映射，不返回密码。未配置返回 404。影视库列表只提供 webdav 布尔标记。 |
 | POST `/cinema/folders/{id}/webdav/test` | 请求体为上述 webdav 对象，使用服务端 PROPFIND 验证外部文件夹，不保存配置。 |
@@ -47,7 +47,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | GET/PATCH `/settings` | `{update_auto?,scan_minutes?,proxy_default?,folder_previews?,root_path?,current_password?,new_password?}`。PATCH 只更新提交的字段。`0` 关闭定期检查，`false` 关闭对应开关。修改密码须同时提交当前密码和新密码。 |
 | GET `/export` | 来源与目录 JSON 下载，不含密码、令牌、提取码 |
 | POST `/backup` | 下载包含数据库与主密钥的 ZIP 快照 |
-| GET `/files/{id}/media` | 原文件、媒体选项及最新播放进度。PikPak 地址在服务端内存中按账号和文件复用，最长 90 秒。`webdav=1` 优先检查已映射影视文件，命中返回 `webdav:{root,username}` 和内部播放 URL，未命中回退 PikPak。直连失败时去掉参数重试。`prepare=1` 仅返回预连接用的 `origin`，不会更新最近打开记录或探测 WebDAV。`refresh=1` 强制刷新地址。`account` 不匹配时返回 409 |
+| GET `/files/{id}/media` | 原文件、媒体选项及最新播放进度。PikPak 地址在服务端内存中按账号和文件复用，最长 90 秒。`webdav=1` 优先检查已映射影视文件，命中返回 `webdav:{root,username}` 和内部播放 URL，未命中可回退 PikPak。`webdav=1&localOnly=1` 只允许本地副本。副本不匹配且指定只用本地，或云端任务尚未完成时，禁止回退并返回 409。`prepare=1` 仅返回预连接用的 `origin`，不会更新最近打开记录或探测 WebDAV。`refresh=1` 强制刷新地址。`account` 不匹配时返回 409 |
 | GET/HEAD `/files/{id}/content` | 默认按设置直连或中转。`proxy=1` 开启中转，支持 `media`、`download=1`、`text=1`。`account` 不匹配时返回 409 |
 | GET `/files/{id}/thumbnail` | 鉴权后读取当前资源缩略图 |
 | GET `/events` | SSE 更新通知，2 秒检查一次 |
@@ -143,9 +143,9 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | GET `/Users/Me`、`/UserViews`、`/Items`、`/Items/{id}` | 当前用户、媒体库、分类分页、影片详情。支持 parentId、recursive、searchTerm、includeItemTypes、filters、sortBy、sortOrder、startIndex 和 limit |
 | GET `/Items/Latest`、`/Items/Suggestions`、`/UserItems/Resume`、`/Shows/NextUp` | 最近添加、推荐、继续观看、接下来播放 |
 | GET `/Shows/{id}/Seasons`、`/Shows/{id}/Episodes` | 选季、分集，可传 seasonId 和 startItemId |
-| GET `/Items/{id}/Images/Primary`、`/Items/{id}/Images/Backdrop/0` | 联网匹配优先，回退到已有缩略图或 PikPak 缩略图 |
+| GET `/Items/{id}/Images/Primary`、`/Items/{id}/Images/Backdrop/0` | 联网海报优先。已有备用缩略图时，联网查找与下载共用 1.5 秒等待时间。支持 `ETag` 与 `If-None-Match`，内容未变时返回 304。 |
 | POST `/Items/{id}/PlaybackInfo`、GET 或 HEAD `/Videos/{id}/stream` | 获取媒体源，通过 Vault 中转原文件，支持 Range |
-| GET `/Videos/{id}/WebDAV?mediaSourceId=…` | Vault 扩展。使用对应影片的播放凭证检查外部地址，命中返回 `{available:true,url,root,username,size}`，只含内部播放地址及用户名。未命中返回 `{available:false}`。客户端自行认证并验证分段读取，失败时使用原 stream。 |
+| GET `/Videos/{id}/WebDAV?mediaSourceId=…` | Vault 扩展。使用对应影片的播放凭证检查外部地址，命中返回 `{available:true,url,root,username,size}`，只含内部播放地址及用户名。未命中返回 `{available:false}`。客户端自行认证并验证分段读取。云端任务未完成时仍可使用副本，回退到 stream 会返回 409。 |
 | POST `/Sessions/Playing`、`/Sessions/Playing/Progress`、`/Sessions/Playing/Stopped` | PositionTicks 和 Item.RunTimeTicks 以每秒一千万刻度换算 |
 | POST 或 DELETE `/UserFavoriteItems/{id}`、`/UserPlayedItems/{id}` | 收藏、看完或重置，剧集和季的操作作用于其下各集 |
 | GET 或 POST `/UserItems/{id}/UserData` | 读取或同步单个视频的观看位置、已看状态和收藏 |
