@@ -2,7 +2,7 @@
 
 ## 当前发布流程
 
-主分支和拉取请求的 [GitHub CI](https://github.com/MengStar-L/PikPakVault/actions/workflows/ci.yml) 执行前端构建、Go race 和 vet 检查、Linux 双架构打包及 systemd 更新与恢复检查。日常开发和发布不再运行浏览器测试。发布流程等待同一提交的主分支检查通过，校验安装包后公开正式版本。
+主分支和拉取请求的 [GitHub CI](https://github.com/MengStar-L/PikPakVault/actions/workflows/ci.yml) 执行前端构建、Go race 和 vet 检查、Linux 双架构打包及 systemd 更新与恢复检查。日常开发和发布不再运行浏览器测试。标签触发的打包与主分支检查并行运行。只有同一提交的主分支检查通过，且安装包校验成功后，才会公开正式版本。
 
 ## 历史验证环境
 

@@ -18,6 +18,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Build and inspect release packages
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bash scripts/build.sh "$version"
+          python3 scripts/verify-release.py "$version" bin
+          mkdir /tmp/vault-release-check
+          tar -xzf "bin/pikpak-vault-$version-linux-amd64.tar.gz" -C /tmp/vault-release-check
+          test "$(/tmp/vault-release-check/vault version)" = "$version"
       - name: Wait for passing main CI for this commit
         timeout-minutes: 60
         env:
@@ -31,19 +40,10 @@ jobs:
             echo "main CI for $sha: $state"
             case "$state" in
               success) break ;;
-              pending|requested|queued|waiting|in_progress) sleep 30 ;;
+              pending|requested|queued|waiting|in_progress) sleep 10 ;;
               *) echo "::error::Main CI did not pass ($state)"; exit 1 ;;
             esac
           done
-      - name: Build and inspect release packages
-        run: |
-          version=${GITHUB_REF_NAME#v}
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          bash scripts/build.sh "$version"
-          python3 scripts/verify-release.py "$version" bin
-          mkdir /tmp/vault-release-check
-          tar -xzf "bin/pikpak-vault-$version-linux-amd64.tar.gz" -C /tmp/vault-release-check
-          test "$(/tmp/vault-release-check/vault version)" = "$version"
       - name: Draft, verify published asset bytes, then publish
         env:
           GH_TOKEN: ${{ github.token }}
