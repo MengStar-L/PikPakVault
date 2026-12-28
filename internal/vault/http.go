@@ -187,6 +187,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	private.HandleFunc("PUT /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaAdd))
 	private.HandleFunc("DELETE /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaRemove))
 	private.HandleFunc("POST /api/v1/cinema/match/{id}", a.endpoint(a.cinemaMatch))
+	private.HandleFunc("GET /api/v1/cinema/episodes/{id}", a.endpoint(a.cinemaEpisodes))
 	private.HandleFunc("PATCH /api/v1/cinema/history/{id}", a.endpoint(a.cinemaHistory))
 	private.HandleFunc("GET /api/v1/files", a.endpoint(a.filesList))
 	private.HandleFunc("POST /api/v1/files", a.endpoint(a.folderCreate))

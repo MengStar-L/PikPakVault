@@ -22,6 +22,7 @@ type jfItem struct {
 	number                                                   int
 	videos                                                   []cinemaVideo
 	created, played                                          int64
+	episode                                                  episodeInfo
 }
 
 func (x *jfItem) playable() bool { return x.kind == "Episode" || x.kind == "Movie" }
@@ -123,6 +124,12 @@ func newJFCatalog(lib cinemaLibrary, s jfSession) *jfCatalog {
 	for _, x := range c.items {
 		if x.kind == "Series" || x.kind == "Season" {
 			sort.Slice(x.videos, func(i, j int) bool { return episodeBefore(x.videos[i], x.videos[j]) })
+			if x.kind == "Series" && x.videos[0].Season != x.videos[len(x.videos)-1].Season {
+				x.name = x.videos[0].Title
+				if first := lib.Metadata[x.videos[0].LookupKey]; first != nil && x.videos[0].Season == 1 {
+					x.name = first.Name
+				}
+			}
 		}
 	}
 	return c
@@ -171,6 +178,18 @@ func (x *jfItem) source(s jfSession) jfObject {
 		"SupportsProbing": false, "TranscodingSubProtocol": "http", "HasSegments": false, "MediaStreams": []any{},
 	}
 }
+func (x *jfItem) imageTicket(c *jfCatalog) string {
+	v := x.videos[0]
+	// The Android cache can ignore the ticket's clock without keeping a
+	// stale poster after a rematch, folder change or a new episode still.
+	art := ""
+	if f := c.metadata[v.LookupKey]; f != nil {
+		art = f.Poster
+	}
+	revision := tokenHash(jsonText([]any{v.LookupKey, v.RemoteID, v.Modified, art, x.episode.Still}))[:16]
+	return c.session.versionedTicket("image", x.id, v.ID, revision)
+}
+
 func (x *jfItem) dto(c *jfCatalog) jfObject {
 	s := c.session
 	d := jfObject{"Id": x.id, "ServerId": s.server, "Name": x.name, "SortName": x.name, "Type": x.kind, "IsFolder": !x.playable(), "UserData": x.userData(), "LocationType": "Remote", "Genres": []string{}, "People": []any{}}
@@ -187,14 +206,24 @@ func (x *jfItem) dto(c *jfCatalog) jfObject {
 		return d
 	}
 	v := x.videos[0]
-	tag := s.ticket("image", x.id, v.ID)
+	tag := x.imageTicket(c)
 	d["ImageTags"] = jfObject{"Primary": tag}
 	d["BackdropImageTags"] = []string{tag}
 	if x.kind == "CollectionFolder" {
 		return d
 	}
 	year := v.Year
-	if film := c.metadata[v.LookupKey]; film != nil {
+	if x.kind == "Episode" {
+		ep := x.episode
+		d["Overview"] = ep.Summary
+		if ep.Original != "" {
+			d["OriginalTitle"] = ep.Original
+		}
+		if t, e := time.Parse(time.DateOnly, ep.Date); e == nil {
+			d["PremiereDate"] = t.Format(time.RFC3339)
+			year = ep.Date[:4]
+		}
+	} else if film := c.metadata[v.LookupKey]; film != nil {
 		d["Overview"] = film.Summary
 		d["OriginalTitle"] = film.Original
 		if film.Score > 0 {
@@ -212,7 +241,7 @@ func (x *jfItem) dto(c *jfCatalog) jfObject {
 		show := c.byID[x.series]
 		d["SeriesName"] = show.name
 		d["SeriesId"] = show.id
-		d["SeriesPrimaryImageTag"] = s.ticket("image", show.id, show.videos[0].ID)
+		d["SeriesPrimaryImageTag"] = show.imageTicket(c)
 		d["IndexNumber"] = x.number
 	}
 	if x.season != "" {
@@ -227,6 +256,9 @@ func (x *jfItem) dto(c *jfCatalog) jfObject {
 		}
 		d["MediaType"] = "Video"
 		d["RunTimeTicks"] = int64(v.Duration * jfTicks)
+		if v.Duration <= 0 && x.episode.Duration > 0 {
+			d["RunTimeTicks"] = int64(x.episode.Duration) * jfTicks
+		}
 		d["MediaSources"] = []jfObject{x.source(s)}
 	} else {
 		d["RecursiveItemCount"] = len(x.videos)
@@ -255,7 +287,7 @@ func jfValues(values []string) map[string]bool {
 	}
 	return set
 }
-func (c *jfCatalog) list(w http.ResponseWriter, route string, p []string, q url.Values) error {
+func (c *jfCatalog) list(w http.ResponseWriter, route string, p []string, q url.Values, enrich func([]*jfItem, bool)) error {
 	parent := jfClean(q.Get("parentid"))
 	series := jfClean(q.Get("seriesid"))
 	season := jfClean(q.Get("seasonid"))
@@ -383,6 +415,7 @@ func (c *jfCatalog) list(w http.ResponseWriter, route string, p []string, q url.
 		end = start + limit
 	}
 	out := make([]jfObject, 0, end-start)
+	enrich(matches[start:end], route == "shows/episodes" || route == "items" && c.byID[parent] != nil && c.byID[parent].kind == "Season")
 	for _, x := range matches[start:end] {
 		out = append(out, x.dto(c))
 	}

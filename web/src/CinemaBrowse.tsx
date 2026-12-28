@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import type { ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
@@ -33,6 +33,7 @@ import {
   cinemaTask,
   clockTime,
   displayName,
+  seriesName,
   episode,
   playLabel,
   progress,
@@ -41,20 +42,24 @@ import {
   seasonLabel,
   libraryName,
 } from './cinemaModel'
-import type { Collection, FilmInfo, Show, Video } from './cinemaModel'
+import type { Collection, EpisodeInfo, FilmInfo, Show, Video } from './cinemaModel'
 
 function Cover({
   video: v,
   account,
   still = false,
+  episodeStill,
+  loadingStill = false,
   onFailure,
 }: {
   video: Video
   account: string
   still?: boolean
+  episodeStill?: string
+  loadingStill?: boolean
   onFailure?: (bad: boolean) => void
 }) {
-  const remote = v.metadata?.poster
+  const remote = still ? episodeStill : v.metadata?.poster
   const thumbnail = `/api/v1/files/${encodeURIComponent(v.id)}/thumbnail`
   const fallback = `${thumbnail}?cinema=1&account=${encodeURIComponent(account)}&remote=${encodeURIComponent(v.remote_id || '')}`
   const [errors, setErrors] = useState<string[]>([])
@@ -67,7 +72,7 @@ function Cover({
   useEffect(() => {
     setErrors([])
   }, [v.artVersion, remote, v.id, v.remote_id, v.state, v.transfer?.job_id])
-  const src = still ? coverSource(fallback, true, remote || '', errors) : coverSource(remote, v.matched, fallback, errors)
+  const src = coverSource(remote, still ? !loadingStill : v.matched, fallback, errors)
   useEffect(() => {
     onFailure?.(!!remote && errors.includes(remote))
   }, [remote, errors, onFailure])
@@ -85,7 +90,7 @@ function Cover({
           onError={() => setErrors((prev) => [...prev, src])}
         />
       ) : (
-        !v.matched && <i />
+        (!v.matched || loadingStill) && <i />
       )}
     </span>
   )
@@ -305,7 +310,7 @@ export function FilmCard({
 }) {
   const { busy, update } = useVideoActions(account)
   const v = show.current
-  const title = displayName(v)
+  const title = individual ? displayName(v) : seriesName(show)
   const label = [title, episode(v)].filter(Boolean).join(' · ')
   const watched = individual ? v.watched : show.finished
   const remaining = individual ? 0 : show.videos.filter((x) => !x.watched).length
@@ -432,11 +437,23 @@ export function Detail({
   const seasons = [...new Set(show.videos.map((x) => x.season))]
   const episodes = show.videos.filter((x) => x.season === v.season)
   const overview = v.series && seasons.length > 1 && !seasonOpen
+  const detailsEnabled = !!(v.series && v.season && !overview && collection?.online && v.lookup && v.metadata)
+  const details = useQuery({
+    queryKey: ['cinema-episodes', account, v.folder, v.lookup, v.season, v.metadata?.source, v.metadata?.id, v.artVersion],
+    queryFn: ({ signal }) =>
+      api<Record<number, EpisodeInfo>>('/cinema/episodes/' + encodeURIComponent(v.id), undefined, 'GET', { signal }),
+    enabled: detailsEnabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const byNumber = detailsEnabled ? details.data : undefined
+  const activeEpisode = byNumber?.[v.episode || 0]
+  const loadingStills = !!(collection?.online && (!v.matched || (detailsEnabled && details.isLoading)))
   const counted = overview ? show.videos : episodes
   const completed = counted.filter((x) => x.watched).length
   const playable = canWatch(v)
   const resume = playable && !v.watched && v.position > 0
-  const title = displayName(v)
+  const title = seasons.length > 1 ? seriesName(show) : displayName(v)
   const fileLink = '/files?folder=' + encodeURIComponent(v.parent_id) + '&locate=' + encodeURIComponent(v.id)
   const activeRow = useRef<HTMLDivElement>(null)
   const activeSeason = useRef<HTMLButtonElement>(null)
@@ -527,7 +544,7 @@ export function Detail({
         </div>
         <div className="feature-data">
           <div className="feature-status">
-            {v.series && <strong>{episode(v)}</strong>}
+            {v.series && <strong>{[episode(v), activeEpisode?.name].filter(Boolean).join(' · ')}</strong>}
             <span>{progressLabel(v)}</span>
             {resume && !!v.duration && <Progress video={v} />}
             {!!v.played_at && <span>上次播放 {dateTime(v.played_at)}</span>}
@@ -614,6 +631,12 @@ export function Detail({
             <span className="cinema-count">
               已看 {completed} / {counted.length}
             </span>
+            {!overview && loadingStills && <small className="episode-source" role="status">正在匹配分集…</small>}
+            {byNumber && Object.values(byNumber).some((ep) => ep.still) && (
+              <a className="episode-source" href="https://www.tvmaze.com/" target="_blank" rel="noreferrer">
+                剧照来自 TVmaze <ExternalLink size={12} />
+              </a>
+            )}
           </div>
           {overview && (
             <div className="season-tabs season-posters" role="group" aria-label="选择季">
@@ -643,7 +666,10 @@ export function Detail({
           {!overview && (
             <div className="season-episodes">
               {episodes.map((x, i) => {
-                const name = x.episode ? `第 ${x.episode} 集` : `第 ${i + 1} 集`
+                const info = x.lookup === v.lookup ? byNumber?.[x.episode || 0] : undefined
+                const name = [`第 ${x.episode || i + 1} 集`, info?.name].filter(Boolean).join(' · ')
+                const duration = x.duration || info?.duration
+                const meta = [info?.date, duration ? clockTime(duration) : ''].filter(Boolean).join(' · ')
                 return (
                   <div
                     className="cinema-episode"
@@ -660,7 +686,7 @@ export function Detail({
                         play(x)
                       }}
                     >
-                      <Cover video={x} account={account} still />
+                      <Cover video={x} account={account} still episodeStill={info?.still} loadingStill={loadingStills} />
                       <span>
                         <PlayIcon video={x} />
                       </span>
@@ -673,7 +699,10 @@ export function Detail({
                         {!x.transfer && !canWatch(x) && <small>待恢复</small>}
                       </strong>
                       {x.transfer && <small title={x.transfer.message}>{cinemaTask(x.transfer).text}</small>}
-                      <span>{x.name}</span>
+                      {info && meta && <span className="episode-meta">{meta}</span>}
+                      {info?.summary ? (
+                        <span className="episode-summary">{info.summary}</span>
+                      ) : <span>{info?.original && info.original !== info.name ? info.original : x.name}</span>}
                     </button>
                     <div className="episode-time">
                       {progressLabel(x)}

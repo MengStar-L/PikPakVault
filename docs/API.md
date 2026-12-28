@@ -32,6 +32,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/cinema/folders/{id}/webdav/test` | 请求体为上述 webdav 对象，使用服务端 PROPFIND 验证外部文件夹，不保存配置。 |
 | DELETE `/cinema/folders/{id}` | 移除影视目录配置，保留原文件和播放记录。 |
 | POST `/cinema/match/{id}` | 视频节点 ID。`{}` 自动匹配，`{query}` 搜索候选，`{query,source,choose}` 选择候选 ID，`{refresh:true}` 恢复自动匹配。`{retry:true}` 仅跳过未命中或无海报缓存并保留手选。失败原因见 `reason` 和列表的 `match_reason`。目录关闭联网时返回 409。 |
+| GET `/cinema/episodes/{id}` | 传入已匹配的视频节点 ID。返回当前季按正片集号索引的对象，每集可含 `name,original,summary,date,still,duration`，时长单位为秒。没有资料返回空对象。影片或目录关闭联网时返回 409。 |
 | PATCH `/cinema/history/{id}` | `{action}` 取 `watched` 或 `reset`。仅操作影视库中的单个视频。 |
 | POST `/imports/preview` | `{link,pass_code?}`，返回分享递归清单 |
 | POST `/imports` | `{items:[{link,pass_code?,parent_id?,selected?:[顶层分享文件ID],preview?:[Entry]}]}`，每次最多 100 个来源；preview 仅用于显示已选分享项目，不作为恢复或核验依据 |
@@ -142,7 +143,7 @@ JSON 错误：`{"error":"可读原因"}`。PikPak 错误另提供 `code`、`endp
 | POST `/Users/AuthenticateByName` | 使用 `{"Username":"vault","Pw":"网页访问密码"}` 获取 `AccessToken`，与网页登录共享限流 |
 | GET `/Users/Me`、`/UserViews`、`/Items`、`/Items/{id}` | 当前用户、媒体库、分类分页、影片详情。支持 parentId、recursive、searchTerm、includeItemTypes、filters、sortBy、sortOrder、startIndex 和 limit |
 | GET `/Items/Latest`、`/Items/Suggestions`、`/UserItems/Resume`、`/Shows/NextUp` | 最近添加、推荐、继续观看、接下来播放 |
-| GET `/Shows/{id}/Seasons`、`/Shows/{id}/Episodes` | 选季、分集，可传 seasonId 和 startItemId |
+| GET `/Shows/{id}/Seasons`、`/Shows/{id}/Episodes` | 选季、分集，可传 seasonId 和 startItemId。分集详情和列表返回每集的 Name、Overview、PremiereDate 和 RunTimeTicks，优先使用实测时长。分集 Primary 优先使用对应剧照。 |
 | GET `/Items/{id}/Images/Primary`、`/Items/{id}/Images/Backdrop/0` | 联网海报优先。已有备用缩略图时，联网查找与下载共用 1.5 秒等待时间。支持 `ETag` 与 `If-None-Match`，内容未变时返回 304。 |
 | POST `/Items/{id}/PlaybackInfo`、GET 或 HEAD `/Videos/{id}/stream` | 获取媒体源，通过 Vault 中转原文件，支持 Range |
 | GET `/Videos/{id}/WebDAV?mediaSourceId=…` | Vault 扩展。使用对应影片的播放凭证检查外部地址，命中返回 `{available:true,url,root,username,size}`，只含内部播放地址及用户名。未命中返回 `{available:false}`。客户端自行认证并验证分段读取。云端任务未完成时仍可使用副本，回退到 stream 会返回 409。 |

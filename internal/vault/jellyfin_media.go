@@ -26,25 +26,25 @@ func (a *App) jfMedia(w http.ResponseWriter, r *http.Request, s jfSession, scope
 	}
 	r.URL.RawQuery = ""
 	if folder.Online {
-		if b, ct := a.jfArtwork(r.Context(), v); ct != "" {
+		if b, ct := a.jfArtwork(r.Context(), v, scope == "video-image" && v.Series); ct != "" {
 			if a.active() != s.account {
 				return fail(409, "账号已切换")
 			}
-			serveThumbnail(w, r, b, ct)
+			serveCachedImage(w, r, b, ct, "private, max-age=21600")
 			return nil
 		}
 	}
 	return a.nodeThumbnail(w, r, s.account, v.Node)
 }
 
-func (a *App) jfArtwork(ctx context.Context, v cinemaVideo) ([]byte, string) {
+func (a *App) jfArtwork(ctx context.Context, v cinemaVideo, episode bool) ([]byte, string) {
 	// Don't queue cache hits behind a manual search or another poster fetch.
-	cached, err := a.cachedFilm(ctx, v.lookup())
+	cached, err := a.cachedVideo(ctx, v)
 	if err != nil {
 		return nil, ""
 	}
 	known := cached.valid() && (cached.Info != nil || cached.Reason != "")
-	if known && (cached.Info == nil || cached.Info.Poster == "") {
+	if known && (cached.Info == nil || !episode && cached.Info.Poster == "") {
 		return nil, ""
 	}
 	// Keep the online poster first, but bound the combined lookup and download
@@ -53,6 +53,15 @@ func (a *App) jfArtwork(ctx context.Context, v cinemaVideo) ([]byte, string) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 1500*time.Millisecond)
 		defer cancel()
+	}
+	if episode {
+		if v.Episode == 0 || cached.Info == nil {
+			return nil, ""
+		}
+		// Detail calls have already warmed the season. A cold home row
+		// should never queue an entire season lookup for a single thumbnail.
+		items, _ := a.catalog.cachedEpisodes(episodeKey(cached.Info, v.Season))
+		return a.jfPoster(ctx, items[v.Episode].Still)
 	}
 	if known {
 		return a.jfPoster(ctx, cached.Info.Poster)

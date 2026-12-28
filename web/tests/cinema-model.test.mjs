@@ -15,6 +15,7 @@ import {
   browseShows,
   libraryName,
   seasonLabel,
+  seriesName,
 } from '../src/cinemaModel.ts'
 import { applyScale, readScale } from '../src/scale.ts'
 
@@ -30,6 +31,16 @@ const video = (id, season, episode, extra = {}) => ({
   state: 'present',
   created: 0,
   ...extra,
+})
+
+test('跨季续播保留剧名，并按季号和集号排序', () => {
+  const [show] = groupShows([
+    video('new', 5, 2, { title: '爱情公寓', metadata: { name: '爱情公寓5' }, played_at: 20, position: 12 }),
+    video('old', 1, 1, { title: '爱情公寓', metadata: { name: '爱情公寓' } }),
+  ])
+  assert.equal(show.current.id, 'new')
+  assert.equal(seriesName(show), '爱情公寓')
+  assert.deepEqual(show.videos.map((v) => v.season), [1, 5])
 })
 
 test('影视库展示任务状态和任务进度，按活跃程度刷新', () => {

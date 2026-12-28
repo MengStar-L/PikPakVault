@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 type filmInfo struct {
 	Aliases  []string `json:"-"`
+	Platform string   `json:"-"`
 	Source   string   `json:"source"`
 	ID       int      `json:"id"`
 	Name     string   `json:"name"`
@@ -45,9 +47,21 @@ func (m filmMatch) valid() bool {
 }
 
 func (v cinemaVideo) lookup() string {
-	// Cache a single result across seasons and episodes, independent of any
-	// expiring cloud URL. Separate different release years and films vs. shows.
+	// Bangumi publishes each season as a separate subject. Preserve the
+	// existing cache key for movies and the first season.
+	if v.Series && v.Season != 1 {
+		return tokenHash(jsonText([]any{normalizedTitle(v.Title), v.Year, true, v.Season}))
+	}
+	return v.showLookup()
+}
+func (v cinemaVideo) showLookup() string {
 	return tokenHash(jsonText([]any{normalizedTitle(v.Title), v.Year, v.Series}))
+}
+
+// Older versions stored one manual TVmaze choice for the whole series.
+// Its episode list is season-aware, unlike a single Bangumi subject.
+func (m filmMatch) isShowChoice() bool {
+	return m.Manual && m.Info != nil && m.Info.Source == "TVmaze"
 }
 func decodeFilm(raw string, m *filmMatch) bool {
 	var miss struct {
@@ -90,10 +104,11 @@ func readFilmCache(tx *sql.Tx) (map[string]filmMatch, error) {
 }
 
 type catalogSearch struct {
-	mu     sync.Mutex
-	next   map[string]time.Time
-	locks  cacheLocks
-	client *http.Client
+	mu       sync.Mutex
+	next     map[string]time.Time
+	locks    cacheLocks
+	client   *http.Client
+	episodes map[string]episodeCache
 }
 
 func (c *catalogSearch) request(ctx context.Context, endpoint, body string, out any) error {
@@ -184,10 +199,10 @@ func (c *catalogSearch) bangumi(ctx context.Context, title string) ([]filmInfo, 
 				Key   string
 				Value any
 			}
-			NameCN        string `json:"name_cn"`
-			Date, Summary string
-			Images        struct{ Common, Large, Medium string }
-			Rating        struct{ Score float64 }
+			NameCN                  string `json:"name_cn"`
+			Date, Summary, Platform string
+			Images                  struct{ Common, Large, Medium string }
+			Rating                  struct{ Score float64 }
 		}
 	}
 	body := jsonText(map[string]any{"keyword": title, "sort": "match", "filter": map[string]any{"type": []int{2, 6}}})
@@ -225,7 +240,7 @@ func (c *catalogSearch) bangumi(ctx context.Context, title string) ([]filmInfo, 
 				}
 			}
 		}
-		out = append(out, cleanFilm(filmInfo{Aliases: aliases, Source: "Bangumi", ID: r.ID, Name: r.NameCN, Original: r.Name, Date: r.Date, Summary: r.Summary, Poster: pic, Score: r.Rating.Score}))
+		out = append(out, cleanFilm(filmInfo{Aliases: aliases, Platform: r.Platform, Source: "Bangumi", ID: r.ID, Name: r.NameCN, Original: r.Name, Date: r.Date, Summary: r.Summary, Poster: pic, Score: r.Rating.Score}))
 	}
 	return out, nil
 }
@@ -252,6 +267,35 @@ func (c *catalogSearch) tvmaze(ctx context.Context, title string) ([]filmInfo, e
 	}
 	return out, nil
 }
+func (c *catalogSearch) tvAliases(ctx context.Context, f *filmInfo) error {
+	var aka []struct{ Name string }
+	if err := c.request(ctx, fmt.Sprintf("https://api.tvmaze.com/shows/%d/akas", f.ID), "", &aka); err != nil {
+		return err
+	}
+	for _, a := range aka {
+		f.Aliases = append(f.Aliases, a.Name)
+	}
+	return nil
+}
+
+// TVmaze dates a show by its first season. If a release folder instead
+// carries the later season's year, confirm that year on the season itself.
+func (c *catalogSearch) tvSeasonYear(ctx context.Context, id, season int, year string) (bool, error) {
+	var rows []struct {
+		Number       int
+		PremiereDate string
+	}
+	if err := c.request(ctx, fmt.Sprintf("https://api.tvmaze.com/shows/%d/seasons", id), "", &rows); err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.Number == season && strings.HasPrefix(row.PremiereDate, year) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func exactFilm(results []filmInfo, title, year string) *filmInfo {
 	wanted := normalizedTitle(title)
 	if wanted == "" {
@@ -308,6 +352,17 @@ func (a *App) cachedFilm(ctx context.Context, key string) (filmMatch, error) {
 	return cached, err
 }
 
+func (a *App) cachedVideo(ctx context.Context, v cinemaVideo) (filmMatch, error) {
+	hit, err := a.cachedFilm(ctx, v.lookup())
+	if err == nil && hit.Info == nil && hit.Reason == "" && v.Series && v.Season > 1 {
+		legacy, e := a.cachedFilm(ctx, v.showLookup())
+		if e != nil || legacy.isShowChoice() {
+			return legacy, e
+		}
+	}
+	return hit, err
+}
+
 func (a *App) matchFilm(ctx context.Context, id string, input matchInput, result *matchResult) error {
 	input.Query = strings.TrimSpace(input.Query)
 	manual := input.Query != ""
@@ -334,7 +389,7 @@ func (a *App) matchVideo(ctx context.Context, v cinemaVideo, input matchInput, r
 		return err
 	}
 	defer unlock()
-	cached, e := a.cachedFilm(ctx, key)
+	cached, e := a.cachedVideo(ctx, v)
 	if e != nil {
 		return e
 	}
@@ -364,7 +419,7 @@ func (a *App) matchVideo(ctx context.Context, v cinemaVideo, input matchInput, r
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
 	defer cancel()
-	results, info, reason, failed := c.search(searchCtx, query, v.Year, v.Series, manual)
+	results, info, reason, failed := c.searchSeason(searchCtx, query, v.Year, v.Series, manual, v.Season)
 	if manual {
 		if len(results) == 0 && failed {
 			return fail(502, reason)
@@ -463,6 +518,47 @@ func (f filmInfo) hasName(normal string) bool {
 }
 
 func (c *catalogSearch) search(ctx context.Context, title, year string, series, manual bool) ([]filmInfo, *filmInfo, string, bool) {
+	return c.searchSeason(ctx, title, year, series, manual, 1)
+}
+
+// A numbered Bangumi subject must agree with the requested season. Never
+// infer that a subject for season one is a source for all subsequent seasons.
+func bangumiSeason(list []filmInfo, title, year string, season int) *filmInfo {
+	var options []filmInfo
+	want := normalizedTitle(title)
+	spinoff := spinoffRE.FindStringSubmatch(title)
+	for _, f := range list {
+		if f.Platform == "电影" || f.Platform == "剧场版" || (year != "" && !strings.HasPrefix(f.Date, year)) {
+			continue
+		}
+		for _, name := range append([]string{f.Name, f.Original}, f.Aliases...) {
+			base, _, n, marked := seriesTitle(name, true)
+			// Distributors often use the spin-off subtitle where the
+			// catalogue uses "外传之…" or stores it as a separate alias.
+			if spinoff != nil && n == season {
+				subtitle := normalizedTitle(spinoff[2])
+				other := spinoffRE.FindStringSubmatch(base)
+				if (other != nil && normalizedTitle(other[1]) == normalizedTitle(spinoff[1]) && normalizedTitle(other[2]) == subtitle) ||
+					(normalizedTitle(base) == subtitle && strings.HasPrefix(normalizedTitle(f.Name), normalizedTitle(spinoff[1]))) {
+					options = append(options, f)
+					break
+				}
+			}
+			if season == 1 && normalizedTitle(name) == want ||
+				marked && n == season && normalizedTitle(base) == want ||
+				season > 1 && normalizedTitle(name) == want+strconv.Itoa(season) {
+				options = append(options, f)
+				break
+			}
+		}
+	}
+	if len(options) == 1 {
+		return &options[0]
+	}
+	return nil
+}
+
+func (c *catalogSearch) searchSeason(ctx context.Context, title, year string, series, manual bool, season int) ([]filmInfo, *filmInfo, string, bool) {
 	names := searchNames(title)
 	results := []filmInfo{}
 	var best *filmInfo
@@ -501,13 +597,40 @@ func (c *catalogSearch) search(ctx context.Context, title, year string, series, 
 		}
 	}
 	for _, q := range names {
-		list, err := c.bangumi(ctx, q)
+		keyword := q
+		if spinoff := spinoffRE.FindStringSubmatch(q); !manual && series && spinoff != nil {
+			keyword = spinoff[1]
+		} else if !manual && series && season > 1 {
+			if strings.ContainsFunc(q, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+				keyword += strconv.Itoa(season)
+			} else {
+				keyword += " Season " + strconv.Itoa(season)
+			}
+		} else if !manual && !series && strings.HasSuffix(q, "大电影") && q != "大电影" {
+			keyword = strings.TrimSuffix(q, "大电影")
+		}
+		list, err := c.bangumi(ctx, keyword)
 		if err != nil {
 			report("Bangumi", err)
 			break
 		}
 		merge(list)
-		choose(list, q)
+		if series && !manual {
+			if f := bangumiSeason(list, q, year, season); f != nil && (best == nil || best.Poster == "") {
+				best = f
+			}
+		} else if keyword != q {
+			var movies []filmInfo
+			for _, f := range list {
+				if f.Platform == "电影" || f.Platform == "剧场版" {
+					movies = append(movies, f)
+				}
+			}
+			choose(movies, keyword)
+			choose(list, q)
+		} else {
+			choose(list, q)
+		}
 		if !manual && best != nil && best.Poster != "" {
 			return results, best, "", false
 		}
@@ -525,22 +648,27 @@ func (c *catalogSearch) search(ctx context.Context, title, year string, series, 
 					if budget == 0 {
 						break
 					}
-					if year != "" && !strings.HasPrefix(f.Date, year) {
+					if f.hasName(normalizedTitle(q)) || (year != "" && !strings.HasPrefix(f.Date, year) && (season <= 1 || f.Date > year)) {
 						continue
 					}
 					budget--
-					var aka []struct{ Name string }
-					if err := c.request(ctx, fmt.Sprintf("https://api.tvmaze.com/shows/%d/akas", f.ID), "", &aka); err != nil {
+					if err := c.tvAliases(ctx, &list[i]); err != nil {
 						report("TVmaze 别名", err)
 						break
-					}
-					for _, a := range aka {
-						list[i].Aliases = append(list[i].Aliases, a.Name)
 					}
 				}
 			}
 			merge(list)
 			choose(list, q)
+			if !manual && season > 1 && year != "" && best == nil {
+				if candidate := exactFilm(list, q, ""); candidate != nil && candidate.Date < year {
+					if ok, e := c.tvSeasonYear(ctx, candidate.ID, season, year); e != nil {
+						report("TVmaze", e)
+					} else if ok {
+						best = candidate
+					}
+				}
+			}
 			if best != nil && best.Poster != "" && !manual {
 				break
 			}
@@ -549,7 +677,7 @@ func (c *catalogSearch) search(ctx context.Context, title, year string, series, 
 	// A verified romanized AKA can bridge to a localized Bangumi entry.
 	// Require the exact original title *and* the same premiere year. Keep
 	// the TVmaze result if the second service is unavailable or ambiguous.
-	if !manual && best != nil && best.Source == "TVmaze" && len(best.Date) >= 4 && !failed["Bangumi"] {
+	if !manual && season == 1 && best != nil && best.Source == "TVmaze" && len(best.Date) >= 4 && !failed["Bangumi"] {
 		for _, alias := range best.Aliases {
 			if !strings.ContainsFunc(alias, func(r rune) bool { return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) }) || utf8.RuneCountInString(alias) > 120 || normalizedTitle(alias) == normalizedTitle(title) {
 				continue

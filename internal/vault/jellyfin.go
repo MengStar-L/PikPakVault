@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type jfObject map[string]any
@@ -88,7 +90,13 @@ func (s jfSession) sign(scope, item, body string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 func (s jfSession) ticket(scope, item, node string) string {
+	return s.versionedTicket(scope, item, node, "")
+}
+func (s jfSession) versionedTicket(scope, item, node, revision string) string {
 	body := s.id + "." + strconv.FormatInt(now()/3600+12, 10) + "." + base64.RawURLEncoding.EncodeToString([]byte(node))
+	if revision != "" {
+		body += "." + revision
+	}
 	return body + "." + s.sign(scope, item, body)
 }
 func (s *jfSession) verify(scope, item, ticket string) string {
@@ -96,11 +104,11 @@ func (s *jfSession) verify(scope, item, ticket string) string {
 		return ""
 	}
 	parts := strings.Split(ticket, ".")
-	if len(parts) != 4 {
+	if len(parts) != 4 && !(scope == "image" && len(parts) == 5 && len(parts[3]) == 16) {
 		return ""
 	}
-	body := strings.Join(parts[:3], ".")
-	if !hmac.Equal([]byte(parts[3]), []byte(s.sign(scope, item, body))) {
+	body := strings.Join(parts[:len(parts)-1], ".")
+	if !hmac.Equal([]byte(parts[len(parts)-1]), []byte(s.sign(scope, item, body))) {
 		return ""
 	}
 	exp, err := strconv.ParseInt(parts[1], 10, 64)
@@ -211,6 +219,9 @@ func (a *App) jellyfinHandler(login func(http.ResponseWriter, *http.Request) err
 			return send(jfObject{"available": true, "url": f.direct, "root": f.config.Direct, "username": f.config.Username, "size": f.video.Size})
 		}
 		if scope != "" && node != "" {
+			if scope == "image" && item == jfVideoID(node) {
+				scope = "video-image"
+			}
 			return a.jfMedia(w, r, s, scope, node)
 		}
 		lib, err := a.cinemaLibrary(r.Context())
@@ -225,6 +236,9 @@ func (a *App) jellyfinHandler(login func(http.ResponseWriter, *http.Request) err
 			x := catalog.byID[item]
 			if x == nil || len(x.videos) == 0 || scope == "stream" && !x.playable() {
 				return fail(404, "影片不存在")
+			}
+			if scope == "image" && x.kind == "Episode" {
+				scope = "video-image"
 			}
 			return a.jfMedia(w, r, s, scope, x.videos[0].ID)
 		}
@@ -258,7 +272,7 @@ func (a *App) jellyfinHandler(login func(http.ResponseWriter, *http.Request) err
 			}
 			// The Android client may open a title before the web library or
 			// its poster has been loaded. Resolve just this title on demand.
-			if x.kind != "CollectionFolder" && len(x.videos) > 0 {
+			if x.kind != "CollectionFolder" && x.kind != "Episode" && len(x.videos) > 0 {
 				video := x.videos[0]
 				if video.LookupKey != "" && !video.Matched {
 					var matched matchResult
@@ -267,14 +281,59 @@ func (a *App) jellyfinHandler(login func(http.ResponseWriter, *http.Request) err
 						if x.kind == "Movie" || x.kind == "Series" {
 							x.name = matched.Metadata.Name
 						}
-						if x.series != "" {
+						if x.series != "" && video.Season == 1 {
 							catalog.byID[x.series].name = matched.Metadata.Name
 						}
 					}
 				}
 			}
+			a.jfEpisodes(r.Context(), catalog, []*jfItem{x}, true)
 			return send(x.dto(catalog))
 		}
-		return catalog.list(w, route, p, query)
+		return catalog.list(w, route, p, query, func(items []*jfItem, detail bool) { a.jfEpisodes(r.Context(), catalog, items, detail) })
+	}
+}
+
+// Only explicit episode lists and detail requests start metadata lookups.
+// Home and resume rows reuse warm seasons without waiting for providers.
+func (a *App) jfEpisodes(ctx context.Context, c *jfCatalog, items []*jfItem, detail bool) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	seasons := map[string]episodeList{}
+	for _, x := range items {
+		if x.kind != "Episode" {
+			continue
+		}
+		v := x.videos[0]
+		if v.LookupKey == "" || v.Episode == 0 || v.Season == 0 {
+			continue
+		}
+		key := x.season + "/" + v.LookupKey
+		list, ok := seasons[key]
+		if !ok {
+			f := c.metadata[v.LookupKey]
+			if detail && f == nil && !v.Matched && ctx.Err() == nil {
+				var res matchResult
+				if a.matchVideo(ctx, v, matchInput{}, &res) == nil && res.Metadata != nil {
+					f = res.Metadata
+					c.metadata[v.LookupKey] = f
+					if v.Season == 1 {
+						c.byID[x.series].name = f.Name
+					}
+				}
+			}
+			if f != nil {
+				if detail {
+					list = a.catalog.seasonEpisodes(ctx, f, v.Season)
+				} else {
+					list, _ = a.catalog.cachedEpisodes(episodeKey(f, v.Season))
+				}
+			}
+			seasons[key] = list
+		}
+		x.episode = list[v.Episode]
+		if x.episode.Name != "" {
+			x.name = x.episode.Name
+		}
 	}
 }

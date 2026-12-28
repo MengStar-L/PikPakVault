@@ -1516,6 +1516,30 @@ button.cinema-option:hover {
 .cinema-episode .episode-info strong {
   font-size: 16px;
   margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.cinema-section-head .episode-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.episode-info .episode-meta {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.episode-info .episode-summary {
+  max-width: 76em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.episode-info[aria-pressed=true] .episode-summary {
+  -webkit-line-clamp: unset;
 }
 .only-quality {
   font-size: 13px;

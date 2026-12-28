@@ -193,7 +193,7 @@ function MatchEditor({ video, close, done }: { video: Video; close: () => void; 
     }
   }
   return (
-    <Modal open title="匹配影片信息" onClose={close} subtitle="同片名、年份和类型的影片共用匹配结果">
+    <Modal open title="匹配影片信息" onClose={close} subtitle={video.series ? `第 ${video.season} 季共用匹配结果` : '同片名、年份和类型的影片共用匹配结果'}>
       <div className="modal-body">
         <form
           className="cinema-match"
@@ -338,7 +338,7 @@ export default function CinemaPage({ account }: { account: string }) {
   const recent = rows.recent.slice(0, homeLimit)
   const queue = detail
     ? chosen
-      ? [chosen]
+      ? [chosen, ...(selected?.videos.filter((v, i, all) => i === 0 || v.season !== all[i - 1].season) ?? [])]
       : []
     : mode === 'home'
       ? [

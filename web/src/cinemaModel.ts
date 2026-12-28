@@ -18,6 +18,14 @@ export type FilmInfo = {
   summary?: string
   score?: number
 }
+export type EpisodeInfo = {
+  name?: string
+  original?: string
+  date?: string
+  summary?: string
+  still?: string
+  duration?: number
+}
 export type Video = FileNode & {
   webdav?: boolean
   folder: string
@@ -109,6 +117,11 @@ export function episode(v: Video) {
 }
 export function displayName(v: Video) {
   return v.metadata?.name || v.title || v.name
+}
+export function seriesName(show: Show) {
+  const first = show.videos[0]
+  if (!first || first.season === show.videos.at(-1)?.season) return displayName(show.current)
+  return first.season === 1 ? displayName(first) : first.title
 }
 export function canWatch(v: Video) {
   if (v.transfer) return !!v.webdav && v.size > 0

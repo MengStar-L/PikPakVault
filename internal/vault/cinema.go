@@ -40,13 +40,19 @@ type cinemaVideo struct {
 }
 
 var (
-	videoExt  = regexp.MustCompile(`(?i)\.(mp4|mkv|avi|mov|webm|m4v|ts|m2ts|wmv|flv|mpg|mpeg|rmvb|ogv|3gp)$`)
-	episodeRE = regexp.MustCompile(`(?i)(?:s([0-9]{1,2})[ ._-]*|(?:^|\b|[._ -]))e(?:p)?[ ._-]*([0-9]{1,4})(?:[^0-9]|$)|第[ ]*([0-9]{1,4})[ ]*[集话話回]`)
-	numberRE  = regexp.MustCompile(`(?:^|[ ._-]|\[)([0-9]{1,3})(?:\]|$|[ ._-]|\[)`)
-	seasonRE  = regexp.MustCompile(`(?i)(?:^|[ ._-])s(?:eason)?[ ._-]*([0-9]{1,2})$|第([0-9]{1,2})季$`)
-	yearRE    = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)[0-9]{2})(?:[^0-9]|$)`)
-	releaseRE = regexp.MustCompile(`(?i)(?:^|[ ._\[(-])(?:[0-9]{3,4}[pi]|4k|8k|uhd|web[ ._-]?(?:dl|rip)|bluray|blu-ray|bdrip|brrip|dvdrip|remux|hevc|[xh]\.?26[45]|av1|hdr10?|aac|中文字幕|简中|繁中)(?:\b|$).*`)
-	tagsRE    = regexp.MustCompile(`\[[^\]]*\]|【[^】]*】`)
+	videoExt       = regexp.MustCompile(`(?i)\.(mp4|mkv|avi|mov|webm|m4v|ts|m2ts|wmv|flv|mpg|mpeg|rmvb|ogv|3gp)$`)
+	episodeRE      = regexp.MustCompile(`(?i)(?:s([0-9]{1,2})[ ._-]*|(?:^|\b|[._ -]))e(?:p)?[ ._-]*([0-9]{1,4})(?:[^0-9]|$)|第 *([0-9零〇一二两三四五六七八九十百]{1,5}) *[集话話回]`)
+	numberRE       = regexp.MustCompile(`(?:^|[ ._-]|\[)([0-9]{1,3})(?:\]|$|[ ._-]|\[)`)
+	seasonRE       = regexp.MustCompile(`(?i)(?:^|[ ._-]|\b)s(?:eason)?[ ._-]*([0-9]{1,2})$|第 *([0-9零〇一二两三四五六七八九十]{1,3}) *[季部]$`)
+	orderRE        = regexp.MustCompile(`^(?:0[0-9][ 、._-]+|[0-9]{1,2}[、_-] *|[（(][0-9]{1,2}[）)] *)`)
+	packOrderRE    = regexp.MustCompile(`^[0-9]{1,2}[ .、_-]+`)
+	spinoffRE      = regexp.MustCompile(`^(.+?)(?:番外篇?|外传|外傳)(?: *[：:之-] *)?(.+)$`)
+	suffixSeasonRE = regexp.MustCompile(`^(.*\p{Han}) *([1-9][0-9]?)$`)
+	seasonPackRE   = regexp.MustCompile(`(?i)(?:[0-9] *[-~至到] *[0-9]+ *季|全[0-9]+季|S[0-9]{1,2} *[-~] *S?[0-9]{1,2})`)
+	extraRE        = regexp.MustCompile(`番外|特别篇|特別篇|外传|外傳|剧场版|劇場版|电影|電影`)
+	yearRE         = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)[0-9]{2})(?:[^0-9]|$)`)
+	releaseRE      = regexp.MustCompile(`(?i)(?:^|[ ._\[(-])(?:[0-9]{3,4}[pi]|4k|8k|uhd|web[ ._-]?(?:dl|rip)|bluray|blu-ray|bdrip|brrip|dvdrip|remux|hevc|[xh]\.?26[45]|av1|hdr10?|aac|中文字幕|简中|繁中)(?:\b|$).*`)
+	tagsRE         = regexp.MustCompile(`\[[^\]]*\]|【[^】]*】`)
 )
 
 func isCinemaVideo(n Node) bool {
@@ -76,29 +82,77 @@ func filmName(s string) (string, string) {
 	}
 	return strings.Join(strings.Fields(strings.NewReplacer(".", " ", "_", " ").Replace(clean)), " "), year
 }
+func seriesNumber(s string) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	total, digit := 0, 0
+	for _, r := range s {
+		switch r {
+		case '十':
+			total += max(1, digit) * 10
+			digit = 0
+		case '百':
+			total += max(1, digit) * 100
+			digit = 0
+		default:
+			n, ok := map[rune]int{'零': 0, '〇': 0, '一': 1, '两': 2, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}[r]
+			if !ok {
+				return 0
+			}
+			digit = digit*10 + n
+		}
+	}
+	return total + digit
+}
 func numericGroup(s string, groups []int) int {
 	for i := 2; i < len(groups); i += 2 {
 		if groups[i] >= 0 {
-			n, _ := strconv.Atoi(s[groups[i]:groups[i+1]])
-			return n
+			return seriesNumber(s[groups[i]:groups[i+1]])
 		}
 	}
 	return 0
+}
+
+// Keep a season's release year for catalogue matching, independently of
+// the show key. A collection index (09) need not be its season number (5).
+func seriesTitle(raw string, pack bool) (title, year string, season int, marked bool) {
+	title, year = filmName(raw)
+	clean := orderRE.ReplaceAllString(title, "")
+	if pack {
+		clean = packOrderRE.ReplaceAllString(clean, "")
+	}
+	if clean == "" {
+		clean = title
+	}
+	if m := seasonRE.FindStringSubmatchIndex(clean); m != nil {
+		return strings.TrimSpace(clean[:m[0]]), year, numericGroup(clean, m), true
+	}
+	if (pack || clean != title) && (!extraRE.MatchString(clean) || spinoffRE.MatchString(clean)) {
+		if m := suffixSeasonRE.FindStringSubmatch(clean); m != nil && len([]rune(m[1])) >= 2 {
+			return m[1], year, seriesNumber(m[2]), true
+		}
+	}
+	return clean, year, 1, false
 }
 
 func cinemaEntry(n Node, folder cinemaFolder, parents map[string]Node) cinemaVideo {
 	v := cinemaVideo{Node: n, Folder: folder.ID, Season: 1, WebDAV: folder.WebDAV}
 	stem := strings.TrimSuffix(n.Name, path.Ext(n.Name))
 	base := releaseRE.ReplaceAllString(stem, "")
-	match := episodeRE.FindStringSubmatchIndex(base)
 	parent := parents[n.ParentID]
-	parentName := parent.Name
-	season := seasonRE.FindStringSubmatchIndex(parentName)
-	if season != nil {
-		v.Season = numericGroup(parentName, season)
-		parentName = strings.TrimSpace(parentName[:season[0]])
-		if parentName == "" && parent.ID != folder.ID {
-			parentName = parents[parent.ParentID].Name
+	pack := parent.ID != folder.ID && seasonPackRE.MatchString(parents[parent.ParentID].Name)
+	if (seasonPackRE.MatchString(parent.Name) || pack) && strings.Contains(base, "大电影") {
+		base = packOrderRE.ReplaceAllString(base, "")
+	}
+	match := episodeRE.FindStringSubmatchIndex(base)
+	parentName, parentYear, s, marked := seriesTitle(parent.Name, pack)
+	nestedSeason := marked && parentName == "" && parent.ID != folder.ID
+	if nestedSeason {
+		var showYear string
+		parentName, showYear = filmName(parents[parent.ParentID].Name)
+		if showYear != "" {
+			parentYear = showYear
 		}
 	}
 	explicit := match != nil
@@ -112,8 +166,10 @@ func cinemaEntry(n Node, folder cinemaFolder, parents map[string]Node) cinemaVid
 		numbered = prefix == "" || strings.HasSuffix(prefix, "[") || strings.HasSuffix(prefix, "-") ||
 			(len(base[match[2]:match[3]]) > 1 && base[match[2]] == '0')
 	}
-	v.Series = folder.Kind == "series" || (folder.Kind == "auto" && (season != nil || explicit || numbered))
+	v.Series = folder.Kind == "series" || (folder.Kind == "auto" && (marked || explicit || numbered))
+	groupYear := ""
 	if v.Series {
+		v.Season = s
 		if match != nil {
 			if explicit {
 				if match[2] >= 0 {
@@ -125,23 +181,29 @@ func cinemaEntry(n Node, folder cinemaFolder, parents map[string]Node) cinemaVid
 			}
 			base = base[:match[0]]
 		}
-		v.Title, v.Year = filmName(base)
-		if loc := seasonRE.FindStringSubmatchIndex(v.Title); loc != nil {
-			v.Season = numericGroup(v.Title, loc)
-			v.Title = strings.TrimSpace(v.Title[:loc[0]])
+		title, year, season, fileMarked := seriesTitle(base, pack)
+		v.Title, v.Year = title, year
+		if fileMarked && !(explicit && match[2] >= 0) {
+			v.Season = season
 		}
-		if (v.Title == "" || match == nil && n.ParentID != folder.ID || season != nil) && parentName != "" && n.ParentID != "root" {
-			v.Title, v.Year = filmName(parentName)
+		if (v.Title == "" || match == nil && n.ParentID != folder.ID || marked || (pack && extraRE.MatchString(parentName))) && parentName != "" && n.ParentID != "root" {
+			v.Title, v.Year = parentName, parentYear
+		}
+		if nestedSeason || !marked && !fileMarked && !pack {
+			groupYear = v.Year
 		}
 	} else {
 		v.Title, v.Year = filmName(stem)
+		if pack || seasonPackRE.MatchString(parent.Name) {
+			v.Title = packOrderRE.ReplaceAllString(v.Title, "")
+		}
 	}
 	if v.Title == "" {
 		v.Title = stem
 	}
 	v.Group = n.ID
 	if v.Series {
-		v.Group = tokenHash(jsonText([]any{folder.ID, normalizedTitle(v.Title), v.Year}))
+		v.Group = tokenHash(jsonText([]any{folder.ID, normalizedTitle(v.Title), groupYear}))
 	}
 	return v
 }
@@ -345,7 +407,14 @@ func (a *App) cinemaLibrary(ctx context.Context) (cinemaLibrary, error) {
 			v.Matched = true
 			if folder.Online {
 				v.LookupKey = v.lookup()
-				if hit, ok := cache[v.LookupKey]; ok {
+				hit, ok := cache[v.LookupKey]
+				if !ok && v.Series && v.Season > 1 {
+					legacy := cache[v.showLookup()]
+					if legacy.isShowChoice() {
+						hit, ok = legacy, true
+					}
+				}
+				if ok {
 					if hit.Info != nil {
 						metadata[v.LookupKey] = hit.Info
 					}

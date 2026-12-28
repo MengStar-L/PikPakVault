@@ -128,9 +128,13 @@ func (c *thumbnailCache) save(file string, b []byte) {
 }
 
 func serveThumbnail(w http.ResponseWriter, r *http.Request, b []byte, ct string) {
+	serveCachedImage(w, r, b, ct, "private, max-age=300")
+}
+
+func serveCachedImage(w http.ResponseWriter, r *http.Request, b []byte, ct, policy string) {
 	tag := fmt.Sprintf(`"%x"`, sha256.Sum256(b))
 	w.Header().Set("ETag", tag)
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Cache-Control", policy)
 	w.Header().Set("Vary", "Cookie")
 	if r.Header.Get("If-None-Match") == tag {
 		w.WriteHeader(http.StatusNotModified)
