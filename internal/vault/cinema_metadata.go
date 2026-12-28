@@ -109,6 +109,7 @@ type catalogSearch struct {
 	locks    cacheLocks
 	client   *http.Client
 	episodes map[string]episodeCache
+	store    *Store
 }
 
 func (c *catalogSearch) request(ctx context.Context, endpoint, body string, out any) error {

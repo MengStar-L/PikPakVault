@@ -20,9 +20,10 @@ import (
 )
 
 type Store struct {
-	DB  *sql.DB
-	Dir string
-	key []byte
+	DB         *sql.DB
+	Dir        string
+	key        []byte
+	cinemaWake chan struct{}
 }
 
 const currentSchemaVersion = 6
@@ -79,12 +80,16 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("database schema %d requires a newer PikPak Vault", version)
 	}
-	s := &Store{DB: db, Dir: dir, key: key}
+	s := &Store{DB: db, Dir: dir, key: key, cinemaWake: make(chan struct{}, 1)}
 	if _, err = db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
 	}
 	if err = s.migrateLibrary(version); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err = db.Exec(backfillCompletedPlayback, completionRatio); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -133,6 +138,7 @@ CREATE TABLE IF NOT EXISTS cinema_folders (node_id TEXT PRIMARY KEY REFERENCES n
 CREATE TABLE IF NOT EXISTS cinema_webdav (node_id TEXT PRIMARY KEY REFERENCES cinema_folders(node_id) ON DELETE CASCADE,secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cinema_matches (lookup TEXT PRIMARY KEY,payload TEXT NOT NULL,checked INTEGER NOT NULL,manual INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS cinema_translation_cache (season TEXT NOT NULL,field TEXT NOT NULL,source_hash TEXT NOT NULL,translation TEXT NOT NULL,PRIMARY KEY(season,field));
+CREATE TABLE IF NOT EXISTS cinema_episode_cache (season TEXT PRIMARY KEY,payload TEXT NOT NULL,expires INTEGER NOT NULL,incomplete INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS nodes_parent ON nodes(parent_id,trashed);
 CREATE INDEX IF NOT EXISTS nodes_source ON nodes(source_id,source_path);
 CREATE TABLE IF NOT EXISTS bindings (account_id TEXT NOT NULL REFERENCES accounts(id),node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,remote_id TEXT NOT NULL,state TEXT NOT NULL,remote_name TEXT NOT NULL DEFAULT '',remote_parent TEXT NOT NULL DEFAULT '',thumbnail TEXT NOT NULL DEFAULT '',checked INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account_id,node_id));
@@ -151,6 +157,13 @@ CREATE INDEX IF NOT EXISTS rss_entries_recent ON rss_entries(subscription_id,dis
 // Opening a preview used to update opened without starting playback. Only an
 // actual saved positive playback position provides evidence for legacy history.
 const backfillPlayedHistory = `UPDATE nodes SET played_at=opened WHERE kind='file' AND played_at=0 AND position>0 AND opened>0`
+
+// Older clients could leave a resume point at the very end. Only use the
+// actual playback duration, never the catalog runtime or the rounded label.
+const completionRatio = 0.95
+const backfillCompletedPlayback = `UPDATE nodes SET watched=1,position=0,
+ played_at=CASE WHEN played_at=0 THEN CASE WHEN opened>0 THEN opened ELSE CAST(strftime('%s','now') AS INTEGER) END ELSE played_at END
+ WHERE kind='file' AND duration>0 AND position>0 AND position>=duration*?`
 
 func (s *Store) migrateLibrary(version int) error {
 	if version >= currentSchemaVersion {
@@ -191,6 +204,21 @@ func (s *Store) Get(k string) string {
 func (s *Store) Set(k, v string) error {
 	_, err := s.DB.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v)
 	return err
+}
+func (s *Store) wakeCinema() {
+	if s == nil || s.cinemaWake == nil {
+		return
+	}
+	select {
+	case s.cinemaWake <- struct{}{}:
+	default:
+	}
+}
+func (s *Store) cinemaWakeSignal() <-chan struct{} {
+	if s == nil || s.cinemaWake == nil {
+		return nil
+	}
+	return s.cinemaWake
 }
 func (s *Store) Seal(v any) (string, error) {
 	b, err := json.Marshal(v)
@@ -345,6 +373,9 @@ func ValidName(n string) error {
 }
 func (s *Store) InsertNode(n Node) error {
 	_, e := s.DB.Exec(`INSERT INTO nodes(id,parent_id,name,kind,size,hash,mime,source_id,source_path,source_key,created,modified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, n.ID, n.ParentID, n.Name, n.Kind, n.Size, n.Hash, n.Mime, n.SourceID, n.SourcePath, n.SourceKey, n.Created, n.Modified)
+	if e == nil && isCinemaVideo(n) {
+		s.wakeCinema()
+	}
 	return e
 }
 func (s *Store) Path(id string) (string, error) {

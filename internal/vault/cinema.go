@@ -300,6 +300,7 @@ func (a *App) cinemaAdd(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.Store.Event("cinema", id)
+	a.notify()
 	writeJSON(w, 200, map[string]string{"id": id})
 	return nil
 }
@@ -308,6 +309,7 @@ func (a *App) cinemaRemove(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.Store.Event("cinema", r.PathValue("id"))
+	a.notify()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }

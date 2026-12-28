@@ -40,16 +40,26 @@ type App struct {
 	clientsMu     sync.Mutex
 	clients       map[string]*pikpak.Client
 	wake          chan struct{}
+	cinemaCancel  context.CancelFunc
+	cinemaContext context.Context
+	cinemaRunID   uint64
+	cinemaMu      sync.Mutex
 }
 
 func NewApp(s *Store) *App {
-	return &App{Store: s, MediaHTTP: mediaClient(), previewGate: make(chan struct{}, 1), clients: map[string]*pikpak.Client{}, wake: make(chan struct{}, 1)}
+	return &App{Store: s, MediaHTTP: mediaClient(), previewGate: make(chan struct{}, 1), clients: map[string]*pikpak.Client{}, wake: make(chan struct{}, 1), catalog: catalogSearch{store: s}}
 }
 func (a *App) notify() {
+	if a.Store != nil {
+		a.Store.wakeCinema()
+	}
 	select {
 	case a.wake <- struct{}{}:
 	default:
 	}
+}
+func (a *App) cinemaPreloadEnabled() bool {
+	return a.Store.Get(`cinema_preload`) != `false`
 }
 func (a *App) active() string { return a.Store.Get("active_account") }
 func (a *App) client(id string) (pikpak.Provider, error) {

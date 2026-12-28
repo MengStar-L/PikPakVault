@@ -39,6 +39,19 @@ func operationJobID(j *Job, d *JobData) string {
 // Independent bounded lanes keep large transfers from occupying the cloud
 // worker. Each job retains its own context, checkpoints, and operation cache.
 func (a *App) Run(ctx context.Context) {
+	a.cinemaMu.Lock()
+	a.cinemaContext = ctx
+	a.cinemaMu.Unlock()
+	a.startCinemaPreload(ctx)
+	defer func() {
+		a.cinemaMu.Lock()
+		if a.cinemaCancel != nil {
+			a.cinemaCancel()
+			a.cinemaCancel = nil
+		}
+		a.cinemaContext = nil
+		a.cinemaMu.Unlock()
+	}()
 	resumed := false
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

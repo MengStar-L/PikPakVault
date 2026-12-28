@@ -40,6 +40,7 @@ export type Preferences = {
   root_path: string
   scan_minutes: number
   folder_previews: boolean
+  cinema_preload: boolean
   proxy_default: boolean
 }
 type Settings = Preferences & {
@@ -263,6 +264,17 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
                             {intervalLabel(v)}
                           </option>
                         ))}
+                      </select>
+                    </div>
+                    <div className="pref-row">
+                      <label htmlFor="cinema-preload">
+                        <span className="pref-icon"><Film size={18} /></span>
+                        影视资料获取
+                      </label>
+                      <select id="cinema-preload" value={values.cinema_preload === false ? 'demand' : 'auto'}
+                        onChange={(e) => edit('cinema_preload', e.target.value === 'auto')}>
+                        <option value="auto">入库后自动处理</option>
+                        <option value="demand">按需处理</option>
                       </select>
                     </div>
                     <div className="pref-row">
@@ -502,7 +514,7 @@ function TranslationPanel() {
           className={'setting-switch' + (enabled ? ' enabled' : '')} disabled={!!busy}
           onClick={() => edit({ ...draft, enabled: !enabled })}><span /></button>
       </div>
-      <p>开启后，查看分集时只将仍缺中文的公开集名和简介发给下方服务。译文会缓存，测试和翻译可能产生费用。</p>
+      <p>仅发送缺少中文的公开集名和简介。处理时机跟随「常用设置 → 影视资料获取」，自动模式也会补齐已有剧集。译文会缓存，测试和翻译可能产生费用。</p>
       <label>
         OpenAI 兼容接口
         <input type="url" placeholder="https://api.openai.com/v1" value={url} required disabled={!!busy}

@@ -36,7 +36,7 @@ func backupTables(s *Store) []string {
 		tables = append(tables, "cinema_folders", "cinema_matches")
 	}
 	if version >= 6 {
-		tables = append(tables, "cinema_webdav")
+		tables = append(tables, "cinema_webdav", "cinema_translation_cache", "cinema_episode_cache")
 	}
 	return tables
 }
@@ -369,6 +369,9 @@ func (a *App) importBackupCommit(w http.ResponseWriter, r *http.Request) error {
 	a.clients = map[string]*pikpak.Client{}
 	a.playback.clear()
 	a.clientsMu.Unlock()
+	a.catalog.mu.Lock()
+	a.catalog.episodes = nil
+	a.catalog.mu.Unlock()
 	_ = os.Remove(filepath.Join(dir, "backup.zip"))
 	a.Store.Event("data_import", map[string]string{"backup": filepath.Base(backup)})
 	http.SetCookie(w, &http.Cookie{Name: "vault_session", Value: "", Path: "/", HttpOnly: true, Secure: a.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: -1})
@@ -386,7 +389,7 @@ func replaceData(dst, src *Store) error {
 		return e
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"cinema_webdav", "cinema_folders", "cinema_matches", "cinema_translation_cache", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
+	for _, table := range []string{"cinema_webdav", "cinema_folders", "cinema_matches", "cinema_translation_cache", "cinema_episode_cache", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
 		if _, e = tx.Exec(`DELETE FROM ` + table); e != nil {
 			return e
 		}
@@ -480,6 +483,9 @@ func replaceData(dst, src *Store) error {
 			return e
 		}
 	}
+	if _, e = tx.Exec(backfillCompletedPlayback, completionRatio); e != nil {
+		return e
+	}
 	if _, e = tx.Exec(`UPDATE jobs SET state='paused',message='数据已导入，请核对账号后手动继续任务' WHERE state IN ('queued','running','waiting','retry')`); e != nil {
 		return e
 	}
@@ -497,6 +503,7 @@ func (a *App) resumeAfterImport(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	a.notify()
+	a.Store.wakeCinema()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }

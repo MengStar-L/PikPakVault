@@ -220,7 +220,7 @@ func (a *App) jfSync(w http.ResponseWriter, r *http.Request, x *jfItem, account 
 			v.Position = min(v.Position, v.Duration)
 			// An offline sync can carry a stale Played=false together with
 			// its final position. An explicit reset has no positive position.
-			if v.Position >= v.Duration*0.95 {
+			if v.Position >= v.Duration*completionRatio {
 				v.Watched = true
 			}
 		}

@@ -311,6 +311,9 @@ func (a *App) localizeEpisodes(f *filmInfo, season int, items episodeList, start
 	return result
 }
 
+// The public metadata cache is shared by web, Jellyfin and the preloader.
+// Translation state remains in the encrypted settings/cache tables.
+
 // Bound work per season and commit each batch independently. If a later
 // request times out, a retry only spends tokens on the remaining fields.
 func (a *App) translateSeason(ctx context.Context, cfg translationConfig, raw, key string, fields map[string]string) bool {

@@ -3,6 +3,7 @@ package vault
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -29,6 +30,24 @@ type episodeCache struct {
 	incomplete bool
 }
 
+func (c *catalogSearch) cacheEpisodeMemory(key string, items episodeList, incomplete bool, ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.episodes == nil {
+		c.episodes = make(map[string]episodeCache)
+	}
+	if len(c.episodes) >= 128 {
+		var oldest string
+		for k, e := range c.episodes {
+			if oldest == "" || e.expires.Before(c.episodes[oldest].expires) {
+				oldest = k
+			}
+		}
+		delete(c.episodes, oldest)
+	}
+	c.episodes[key] = episodeCache{items: items, expires: time.Now().Add(ttl), incomplete: incomplete}
+}
+
 // Episode maps are immutable after publication. Scope them to the actual
 // catalogue selection, so a manual rematch immediately selects a new map.
 func episodeKey(f *filmInfo, season int) string {
@@ -37,9 +56,29 @@ func episodeKey(f *filmInfo, season int) string {
 
 func (c *catalogSearch) cachedEpisodes(key string) (episodeList, bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	entry, ok := c.episodes[key]
-	return entry.items, ok && time.Now().Before(entry.expires)
+	c.mu.Unlock()
+	if ok && time.Now().Before(entry.expires) {
+		return entry.items, true
+	}
+	if ok {
+		return entry.items, false
+	}
+	if c.store == nil {
+		return nil, false
+	}
+	var payload string
+	var expires int64
+	var incomplete bool
+	if c.store.DB.QueryRow(`SELECT payload,expires,incomplete FROM cinema_episode_cache WHERE season=?`, key).Scan(&payload, &expires, &incomplete) != nil || expires <= time.Now().Unix() {
+		return nil, false
+	}
+	var items episodeList
+	if json.Unmarshal([]byte(payload), &items) != nil {
+		return nil, false
+	}
+	c.cacheEpisodeMemory(key, items, incomplete, time.Until(time.Unix(expires, 0)))
+	return items, true
 }
 
 func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season int) episodeList {
@@ -74,21 +113,12 @@ func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season 
 	} else if needsChinese(items) {
 		ttl = 30 * time.Minute
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.episodes == nil {
-		c.episodes = make(map[string]episodeCache)
-	}
-	if len(c.episodes) >= 128 {
-		var oldest string
-		for k, e := range c.episodes {
-			if oldest == "" || e.expires.Before(c.episodes[oldest].expires) {
-				oldest = k
-			}
+	c.cacheEpisodeMemory(key, items, incomplete, ttl)
+	if c.store != nil {
+		if payload, err := json.Marshal(items); err == nil {
+			_, _ = c.store.DB.Exec(`INSERT INTO cinema_episode_cache(season,payload,expires,incomplete) VALUES(?,?,?,?) ON CONFLICT(season) DO UPDATE SET payload=excluded.payload,expires=excluded.expires,incomplete=excluded.incomplete`, key, payload, time.Now().Add(ttl).Unix(), incomplete)
 		}
-		delete(c.episodes, oldest)
 	}
-	c.episodes[key] = episodeCache{items: items, expires: time.Now().Add(ttl), incomplete: incomplete}
 	return items
 }
 

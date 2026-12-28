@@ -297,7 +297,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	})
 }
 
-var Version = "0.3.27"
+var Version = "0.3.28"
 
 func (a *App) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1018,14 +1018,14 @@ func (a *App) saveProgress(ctx context.Context, id, account string, position, du
 	if duration == 0 {
 		duration = oldDuration
 	}
-	complete := ended || (duration > 0 && position >= duration*0.95)
+	complete := ended || (duration > 0 && position >= duration*completionRatio)
 	watched := wasWatched || complete
 	if watched {
 		position = 0
 	}
 	t := now()
 	_, err = tx.ExecContext(ctx, `UPDATE nodes SET position=?,duration=?,watched=?,opened=?,
- played_at=CASE WHEN ? THEN ? ELSE played_at END WHERE id=?`, position, duration, watched, t, !wasWatched && (account != "" || complete), t, id)
+	played_at=CASE WHEN ? THEN ? ELSE played_at END WHERE id=?`, position, duration, watched, t, !wasWatched && (account != "" || complete), t, id)
 	if err != nil {
 		return false, err
 	}
@@ -1489,7 +1489,7 @@ func (a *App) settingsGet(w http.ResponseWriter, r *http.Request) error {
 	if job, err := jobScan(a.Store.DB.QueryRow(`SELECT `+jobCols+` FROM jobs WHERE account_id=? AND kind='root' AND json_extract(data,'$.root_path')=? ORDER BY created DESC,rowid DESC LIMIT 1`, account, a.rootPath())); err == nil {
 		rootJob = &job
 	}
-	writeJSON(w, 200, map[string]any{"import_review_required": a.Store.Get("import_review_required") == "true", "scan_minutes": minutes, "proxy_default": a.Store.Get("proxy_default") == "true", "folder_previews": a.Store.Get("folder_previews") == "true", "instance": a.Store.Get("instance"), "version": Version, "root_path": a.rootPath(), "root_path_applied": a.Store.Get("root_path:" + account), "root_job": rootJob, "active_account": account})
+	writeJSON(w, 200, map[string]any{"import_review_required": a.Store.Get("import_review_required") == "true", "scan_minutes": minutes, "proxy_default": a.Store.Get("proxy_default") == "true", "folder_previews": a.Store.Get("folder_previews") == "true", "cinema_preload": a.cinemaPreloadEnabled(), "instance": a.Store.Get("instance"), "version": Version, "root_path": a.rootPath(), "root_path_applied": a.Store.Get("root_path:" + account), "root_job": rootJob, "active_account": account})
 	return nil
 }
 func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
@@ -1498,6 +1498,7 @@ func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 		ScanMinutes     *int    `json:"scan_minutes"`
 		ProxyDefault    *bool   `json:"proxy_default"`
 		FolderPreviews  *bool   `json:"folder_previews"`
+		CinemaPreload   *bool   `json:"cinema_preload"`
 		CurrentPassword string  `json:"current_password"`
 		NewPassword     string  `json:"new_password"`
 		RootPath        *string `json:"root_path"`
@@ -1549,6 +1550,9 @@ func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 	if v.FolderPreviews != nil {
 		values["folder_previews"] = strconv.FormatBool(*v.FolderPreviews)
 	}
+	if v.CinemaPreload != nil {
+		values["cinema_preload"] = strconv.FormatBool(*v.CinemaPreload)
+	}
 	if v.RootPath != nil {
 		values["root_path"] = desired
 	}
@@ -1578,6 +1582,9 @@ func (a *App) settingsUpdate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.Store.Event("settings", true)
+	if v.CinemaPreload != nil {
+		a.restartCinemaPreload()
+	}
 	a.notify()
 	writeJSON(w, 200, map[string]any{"ok": true, "job": job})
 	return nil
