@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -19,6 +20,7 @@ type cinemaFolder struct {
 	Kind     string `json:"kind"`
 	Online   bool   `json:"online"`
 	Inactive bool   `json:"inactive"`
+	WebDAV   bool   `json:"webdav,omitempty"`
 }
 
 type cinemaVideo struct {
@@ -33,6 +35,8 @@ type cinemaVideo struct {
 	LookupKey   string `json:"lookup,omitempty"`
 	MatchReason string `json:"match_reason,omitempty"`
 	Matched     bool   `json:"matched"`
+	WebDAV      bool   `json:"webdav,omitempty"`
+	relative    []string
 }
 
 var (
@@ -83,7 +87,7 @@ func numericGroup(s string, groups []int) int {
 }
 
 func cinemaEntry(n Node, folder cinemaFolder, parents map[string]Node) cinemaVideo {
-	v := cinemaVideo{Node: n, Folder: folder.ID, Season: 1}
+	v := cinemaVideo{Node: n, Folder: folder.ID, Season: 1, WebDAV: folder.WebDAV}
 	stem := strings.TrimSuffix(n.Name, path.Ext(n.Name))
 	base := releaseRE.ReplaceAllString(stem, "")
 	match := episodeRE.FindStringSubmatchIndex(base)
@@ -144,13 +148,13 @@ func cinemaEntry(n Node, folder cinemaFolder, parents map[string]Node) cinemaVid
 
 func cinemaFolders(tx *sql.Tx) ([]cinemaFolder, map[string]Node, error) {
 	folders := []cinemaFolder{}
-	rows, err := tx.Query(`SELECT node_id,kind,online FROM cinema_folders ORDER BY added,node_id`)
+	rows, err := tx.Query(`SELECT f.node_id,f.kind,f.online,d.node_id IS NOT NULL FROM cinema_folders f LEFT JOIN cinema_webdav d ON d.node_id=f.node_id ORDER BY f.added,f.node_id`)
 	if err != nil {
 		return nil, nil, err
 	}
 	for rows.Next() {
 		var f cinemaFolder
-		if err = rows.Scan(&f.ID, &f.Kind, &f.Online); err != nil {
+		if err = rows.Scan(&f.ID, &f.Kind, &f.Online, &f.WebDAV); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
@@ -190,8 +194,9 @@ func cinemaFolders(tx *sql.Tx) ([]cinemaFolder, map[string]Node, error) {
 func (a *App) cinemaAdd(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	var v struct {
-		Kind   string `json:"kind"`
-		Online bool   `json:"online"`
+		Kind   string    `json:"kind"`
+		Online bool      `json:"online"`
+		WebDAV *davInput `json:"webdav"`
 	}
 	if err := decode(r, &v); err != nil {
 		return err
@@ -223,6 +228,11 @@ func (a *App) cinemaAdd(w http.ResponseWriter, r *http.Request) error {
 	_, err = tx.Exec(`INSERT INTO cinema_folders(node_id,kind,online,added) VALUES(?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET kind=excluded.kind,online=excluded.online`, id, v.Kind, v.Online, now())
 	if err != nil {
 		return err
+	}
+	if v.WebDAV != nil {
+		if err = a.saveDAV(tx, id, *v.WebDAV); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -378,8 +388,8 @@ func (a *App) cinemaItem(ctx context.Context, id string) (cinemaVideo, cinemaFol
 	parents := map[string]Node{}
 	owners := map[string]cinemaFolder{}
 	rows, e := tx.Query(`WITH RECURSIVE ancestors(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes n JOIN ancestors a ON n.id=a.id)
- SELECT n.id,n.parent_id,n.name,n.trashed,COALESCE(f.kind,''),COALESCE(f.online,0)
- FROM ancestors a JOIN nodes n ON n.id=a.id LEFT JOIN cinema_folders f ON f.node_id=n.id WHERE n.kind='folder'`, n.ParentID)
+ SELECT n.id,n.parent_id,n.name,n.trashed,COALESCE(f.kind,''),COALESCE(f.online,0),d.node_id IS NOT NULL
+ FROM ancestors a JOIN nodes n ON n.id=a.id LEFT JOIN cinema_folders f ON f.node_id=n.id LEFT JOIN cinema_webdav d ON d.node_id=f.node_id WHERE n.kind='folder'`, n.ParentID)
 	if e != nil {
 		return cinemaVideo{}, f, e
 	}
@@ -387,7 +397,7 @@ func (a *App) cinemaItem(ctx context.Context, id string) (cinemaVideo, cinemaFol
 	for rows.Next() {
 		var p Node
 		var owner cinemaFolder
-		if e = rows.Scan(&p.ID, &p.ParentID, &p.Name, &p.Trashed, &owner.Kind, &owner.Online); e != nil {
+		if e = rows.Scan(&p.ID, &p.ParentID, &p.Name, &p.Trashed, &owner.Kind, &owner.Online, &owner.WebDAV); e != nil {
 			return cinemaVideo{}, f, e
 		}
 		parents[p.ID] = p
@@ -403,7 +413,15 @@ func (a *App) cinemaItem(ctx context.Context, id string) (cinemaVideo, cinemaFol
 	if !ok {
 		return cinemaVideo{}, f, fail(404, "影片已移出影视库")
 	}
-	return cinemaEntry(n, f, parents), f, nil
+	v := cinemaEntry(n, f, parents)
+	if f.WebDAV {
+		v.relative = []string{n.Name}
+		for id := n.ParentID; id != f.ID; id = parents[id].ParentID {
+			v.relative = append(v.relative, parents[id].Name)
+		}
+		slices.Reverse(v.relative)
+	}
+	return v, f, nil
 }
 
 func (a *App) cinemaHistory(w http.ResponseWriter, r *http.Request) error {

@@ -5,6 +5,7 @@ export type Collection = {
   kind: 'auto' | 'movies' | 'series'
   online: boolean
   inactive: boolean
+  webdav?: boolean
 }
 export type FilmInfo = {
   source: 'Bangumi' | 'TVmaze'
@@ -17,6 +18,7 @@ export type FilmInfo = {
   score?: number
 }
 export type Video = FileNode & {
+  webdav?: boolean
   folder: string
   group: string
   title: string
@@ -108,7 +110,7 @@ export function displayName(v: Video) {
   return v.metadata?.name || v.title || v.name
 }
 export function canWatch(v: Video) {
-  return !!v.remote_id && !v.transfer && ['present', 'drift', 'unknown'].includes(v.state)
+  return !v.transfer && (!!v.webdav || (!!v.remote_id && ['present', 'drift', 'unknown'].includes(v.state)))
 }
 export function playLabel(v: Video) {
   if (v.transfer) return '查看任务'

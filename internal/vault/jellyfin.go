@@ -151,7 +151,7 @@ func (a *App) jellyfinHandler(login func(http.ResponseWriter, *http.Request) err
 			if p[0] == "items" && p[2] == "images" && len(p) >= 4 && (p[3] == "primary" || p[3] == "backdrop") {
 				scope = "image"
 				node = s.verify(scope, item, query.Get("tag"))
-			} else if p[0] == "videos" && (p[2] == "stream" || strings.HasPrefix(p[2], "stream.")) {
+			} else if p[0] == "videos" && (p[2] == "stream" || strings.HasPrefix(p[2], "stream.") || p[2] == "webdav" && len(p) == 3) {
 				scope = "stream"
 				node = s.verify(scope, item, query.Get("mediasourceid"))
 			}
@@ -191,6 +191,24 @@ func (a *App) jellyfinHandler(login func(http.ResponseWriter, *http.Request) err
 			case "sessions/playing", "sessions/playing/progress", "sessions/playing/stopped":
 				return a.jfProgress(w, r, s, route)
 			}
+		}
+		if scope == "stream" && p[2] == "webdav" {
+			// Only the ticket for this specific movie/episode can resolve its LAN path.
+			if node == "" || jfVideoID(node) != item {
+				return fail(401, "播放凭证无效")
+			}
+			f, ok := a.davFile(r.Context(), node, s.account)
+			if !ok || !f.matches(r.Context()) {
+				return send(jfObject{"available": false})
+			}
+			fresh, ok := a.davFile(r.Context(), node, s.account)
+			if !ok || fresh.config != f.config || fresh.url != f.url || fresh.video.Size != f.video.Size || fresh.video.Revision != f.video.Revision {
+				return fail(409, "文件或目录设置已变化")
+			}
+			if a.Store.DB.QueryRow("SELECT expires FROM sessions WHERE id=? AND csrf=?", "jf:"+s.id, s.account).Scan(&expires) != nil || expires <= now() {
+				return fail(401, "请重新登录 PikPak Vault")
+			}
+			return send(jfObject{"available": true, "url": f.direct, "root": f.config.Direct, "username": f.config.Username, "size": f.video.Size})
 		}
 		if scope != "" && node != "" {
 			return a.jfMedia(w, r, s, scope, node)

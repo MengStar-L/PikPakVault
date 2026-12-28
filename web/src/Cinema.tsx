@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from './api'
+import { davEndpoint, emptyDAV, rememberDAV, clearDAV, type DavConfig } from './webdav'
 import { Confirm, EmptyState, ErrorState, IconButton, Loading, Modal } from './components'
 import { MediaViewer, RecoveryDialog } from './dialogs'
 import { TaskDetail } from './TaskDetail'
@@ -41,11 +42,49 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const editing = !!initial.path
+  const [dav, setDAV] = useState<DavConfig>(emptyDAV)
+  const [loadingDAV, setLoadingDAV] = useState(!!initial.webdav)
+  const [testing, setTesting] = useState(false)
+  const [tested, setTested] = useState(false)
+  useEffect(() => {
+    if (!initial.webdav) return
+    const abort = new AbortController()
+    api<DavConfig>(davEndpoint(initial.id), undefined, 'GET', { signal: abort.signal })
+      .then(value => { setDAV(value); setLoadingDAV(false) })
+      .catch(() => { if (!abort.signal.aborted) setError('无法读取 WebDAV 设置，请重新打开目录设置') })
+    return () => abort.abort()
+  }, [initial.id, initial.webdav])
+  function changeDAV(patch: Partial<DavConfig>) {
+    setDAV({ ...dav, ...patch })
+    setTested(false)
+    setError('')
+  }
+  async function testDAV() {
+    setTesting(true)
+    setError('')
+    setTested(false)
+    try {
+      await api(davEndpoint(id) + '/test', dav)
+      setTested(true)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setTesting(false)
+    }
+  }
   async function save() {
     setBusy(true)
     setError('')
     try {
-      await api('/cinema/folders/' + encodeURIComponent(id), { kind, online }, 'PUT')
+      const webdav = dav.enabled ? dav : initial.webdav ? {enabled:false} : undefined
+      await api('/cinema/folders/' + encodeURIComponent(id), { kind, online, webdav }, 'PUT')
+      if (dav.enabled && dav.password && dav.username) {
+        const root = new URL(dav.direct.trim())
+        root.pathname = root.pathname.replace(/\/*$/, '/')
+        rememberDAV(root.href, dav.username.trim(), dav.password)
+      }
+      if (initial.webdav && !dav.enabled) clearDAV()
+      if (dav.enabled && dav.direct.trim().startsWith('http://')) toast.info('首次添加 HTTP 内网地址后，请刷新网页再播放')
       toast.success(editing ? '目录设置已更新' : '已添加到影视库')
       done()
     } catch (e) {
@@ -75,6 +114,41 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
         </label>
         {online && <small>提取的片名会发送给 Bangumi，剧集还可能查询 TVmaze。私人目录可关闭。</small>}
         {id === 'root' && <small>当前选择包含「我的文件」下所有已管理的视频。</small>}
+        <section className="dav-config">
+          <label>
+            <input type="checkbox" checked={dav.enabled} disabled={loadingDAV || testing || busy}
+              onChange={e => changeDAV({ enabled: e.target.checked })} />
+            优先从 WebDAV 播放
+          </label>
+          {dav.enabled && <fieldset disabled={testing || busy}>
+            <label>外部检查地址
+              <input type="url" autoComplete="off" placeholder="https://dav.example.com/电影/" value={dav.url}
+                onChange={e => changeDAV({ url: e.target.value })} />
+            </label>
+            <label>内部播放地址
+              <input type="url" autoComplete="off" placeholder="https://nas.home.example.com/电影/" value={dav.direct}
+                onChange={e => changeDAV({ direct: e.target.value })} />
+            </label>
+            <div className="dav-credentials">
+              <label>WebDAV 用户名
+                <input value={dav.username} autoComplete="off" placeholder="只读账号" onChange={e => changeDAV({ username:e.target.value })} />
+              </label>
+              <label>密码
+                <input type="password" value={dav.password || ''} autoComplete="new-password" maxLength={2048}
+                  placeholder={initial.webdav ? '不修改请留空' : 'WebDAV 密码'} onChange={e => changeDAV({password:e.target.value})} />
+              </label>
+            </div>
+            <small>两个地址指向同一文件夹。按相对路径和大小匹配，内网不可用时自动切回 PikPak。</small>
+            {!window.isSecureContext && <small className="danger-text">请用 HTTPS 打开 Vault，当前网页无法启用直连。</small>}
+            {dav.direct.trim().startsWith('http://') && <small className="danger-text">HTTP 在局域网内明文传输密码。建议使用 HTTPS，部分浏览器会阻止 HTTP 直连。</small>}
+            <div className="dav-test">
+              <button type="button" className="button secondary small" disabled={!id || !dav.url || !dav.direct} onClick={testDAV}>
+                {testing ? '检查中…' : '测试外部检查地址'}
+              </button>
+              {tested && <span role="status">服务器可读取目录</span>}
+            </div>
+          </fieldset>}
+        </section>
         {error && (
           <p role="alert" className="inline-error">
             {error}
@@ -85,7 +159,7 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
         <button className="button secondary" onClick={close}>
           取消
         </button>
-        <button className="button primary" disabled={busy || !id} onClick={save}>
+        <button className="button primary" disabled={busy || loadingDAV || testing || !id || (dav.enabled && (!dav.url.trim() || !dav.direct.trim()))} onClick={save}>
           {editing ? '保存设置' : '添加到影视库'}
         </button>
       </div>
@@ -396,6 +470,7 @@ export default function CinemaPage({ account }: { account: string }) {
     if (!remove) return
     try {
       await api('/cinema/folders/' + encodeURIComponent(remove.id), {}, 'DELETE')
+      if (remove.webdav) clearDAV()
       if (folder === remove.id) browse('home', '', true)
       await reload()
       toast.success('已从影视库移除，文件和播放记录已保留')
@@ -663,7 +738,7 @@ export default function CinemaPage({ account }: { account: string }) {
                   <small>
                     {kinds[f.kind]} · {f.inactive ? '目录已删除' : f.online ? '联网优先' : '仅本地'} ·{' '}
                     {libraries.find((l) => l.folder.id === f.id)?.shows.reduce((n, s) => n + s.videos.length, 0) || 0}{' '}
-                    个视频
+                    个视频{f.webdav && ' · WebDAV 优先'}
                   </small>
                 </span>
                 <IconButton label="修改目录设置" onClick={() => setEditor(f)}>
@@ -727,6 +802,7 @@ export default function CinemaPage({ account }: { account: string }) {
           key={account + ':' + player.id}
           account={account}
           file={player}
+          onRecover={() => { setPlayer(null); setRecover([player.id]) }}
           autoPlay
           fromStart={fromStart}
           onClose={() => setPlayer(null)}

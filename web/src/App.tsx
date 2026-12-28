@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { clearDAV } from './webdav'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LayoutGroup, motion } from 'motion/react'
@@ -26,6 +27,7 @@ const categories=[{path:'/video',label:'视频',icon:Film,color:'purple'},{path:
 export default function App(){
   const location=useLocation();const client=useQueryClient();const auth=useQuery({queryKey:['auth'],queryFn:()=>api<{configured:boolean;authenticated:boolean;csrf?:string}>('/auth/status'),retry:false});
   useEffect(()=>{if(auth.data?.csrf)setCsrf(auth.data.csrf)},[auth.data]);
+  useEffect(() => { if (!auth.data?.authenticated) clearDAV() }, [auth.data?.authenticated])
   useEffect(()=>{if(location.pathname==='/account-verification'&&auth.data&&!auth.data.authenticated)discardAccountVerificationReturn()},[location.pathname,auth.data]);
   useEffect(()=>{const expire=()=>{setCsrf('');client.setQueryData(['auth'],{configured:true,authenticated:false});client.removeQueries({predicate:q=>q.queryKey[0]!=='auth'})};window.addEventListener('vault:unauthorized',expire);return()=>window.removeEventListener('vault:unauthorized',expire)},[client]);
   if(auth.isLoading)return <div className="boot"><Logo/><Loading/></div>;

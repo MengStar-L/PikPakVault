@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-version=${1:-0.3.21}
+version=${1:-0.3.22}
 npm ci --prefix web
 npm run build --prefix web
 go test ./...

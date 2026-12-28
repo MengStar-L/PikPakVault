@@ -1,5 +1,6 @@
 import {playbackOption,readPlaybackQuality} from './playbackQuality'
 import {mediaEndpoint} from './usePlaybackPreparation'
+import { davLoginNeeded, openDAV, reachableDAV, rememberDAV } from './webdav'
 import { jobDisplayState } from './api'
 import type { MediaData } from './api'
 import { canPlayExternally, usePotPlayer } from './usePotPlayer'
@@ -118,6 +119,7 @@ function playerSource(src: string, originalURL: string, mime: string, name: stri
 export function MediaViewer({
   file,
   onClose,
+  onRecover,
   next,
   autoPlay = false,
   fromStart = false,
@@ -126,15 +128,24 @@ export function MediaViewer({
   account: string
   file: FileNode | null
   onClose: () => void
+  onRecover?: () => void
   autoPlay?: boolean
   fromStart?: boolean
   next?: { id: string; name: string; open: () => void; available: boolean }
 }) {
   const potplayer = usePotPlayer(file?.id, account)
   const [generation, setGeneration] = useState(0)
+  const [cloudOnly, setCloudOnly] = useState(false)
+  const [directSrc, setDirectSrc] = useState('')
+  const [davAttempt, setDavAttempt] = useState(0)
+  const [askLogin, setAskLogin] = useState(false)
+  const [davAvailable, setDavAvailable] = useState(!!(file && 'webdav' in file && file.webdav))
+  const video = !!file && fileType(file) === 'video'
+  const preferLocal = video && !cloudOnly
+  const cloudAvailable = !!file?.remote_id && ['present', 'drift', 'unknown'].includes(file.state)
   const q = useQuery({
-    queryKey: ['media', file?.id, account, generation],
-    queryFn: () => api<MediaData>(mediaEndpoint(file!.id, account) + (generation ? '&refresh=1' : '')),
+    queryKey: ['media', file?.id, account, generation, preferLocal],
+    queryFn: ({signal}) => api<MediaData>(mediaEndpoint(file!.id, account) + (preferLocal ? '&webdav=1' : '') + (generation ? '&refresh=1' : ''), undefined, 'GET', { signal }),
     enabled: !!file,
     staleTime: 0,
     gcTime: 0,
@@ -182,11 +193,34 @@ export function MediaViewer({
     return () => window.clearTimeout(timer)
   }, [countdown, continuous, next?.id, next?.available])
   const refreshes = useRef(0)
+  const dav = q.data?.webdav
+  const lastTime = useRef(0)
+  const stall = useRef<number | undefined>(undefined)
+  const stopWatch = () => window.clearTimeout(stall.current)
+  useEffect(() => {
+    if (!dav || !q.data) return
+    const controller = new AbortController()
+    setDavAvailable(true)
+    setDirectSrc('')
+    setAskLogin(false)
+    const local = davLoginNeeded(q.data)
+      ? reachableDAV(q.data, controller.signal)
+      : openDAV(q.data, controller.signal)
+    local.then(url => {
+      if (controller.signal.aborted) return
+      if (url) setDirectSrc(url)
+      else setAskLogin(true)
+    }).catch(e => {
+      if (controller.signal.aborted) return
+      useCloud(e instanceof TypeError ? '内网连接失败，请检查 WebDAV 跨域和本地网络权限' : e.message)
+    })
+    return () => { controller.abort(); stopWatch() }
+  }, [dav, davAttempt])
   const type = file ? fileType(file) : 'document'
   const current = q.data && playbackOption(q.data.options, quality, type === 'video' ? preference : 'original')
   const src =
     file && current
-      ? proxy
+      ? dav ? directSrc : proxy
         ? `/api/v1/files/${file.id}/content?proxy=1&media=${encodeURIComponent(current.id)}&account=${encodeURIComponent(account)}`
         : current.url
       : ''
@@ -212,7 +246,7 @@ export function MediaViewer({
   }
   function remember() {
     setCountdown(null)
-    if (player.current && resumed.current) resumeAt.current = player.current.currentTime
+    if (player.current && resumed.current) resumeAt.current = player.current.currentTime || lastTime.current || resumeAt.current
     resumed.current = false
     setError('')
   }
@@ -247,13 +281,45 @@ export function MediaViewer({
   })
   function refresh() {
     remember()
+    setDirectSrc('')
     setGeneration((n) => n + 1)
   }
+  function useCloud(reason?: string) {
+    stopWatch()
+    remember()
+    setDirectSrc('')
+    setAskLogin(false)
+    setCloudOnly(true)
+    refreshes.current = 0
+    if (reason && cloudAvailable) toast.info('已切回 PikPak', {description:reason})
+  }
+  function retryLocal() {
+    remember()
+    setDirectSrc('')
+    setCloudOnly(false)
+    setGeneration(n => n + 1)
+    setQuality(undefined)
+  }
+  function monitorLocal() {
+    if (!dav) return
+    stopWatch()
+    stall.current = window.setTimeout(() => {
+      if (player.current && !player.current.paused) useCloud('WebDAV 长时间没有响应')
+    }, 12000)
+  }
+  useEffect(() => {
+    if (!directSrc || !dav) return
+    const timer = window.setTimeout(() => {
+      if (player.current && !resumed.current) useCloud('WebDAV 加载超时')
+    }, 12000)
+    return () => window.clearTimeout(timer)
+  }, [directSrc, dav])
   function switchDelivery() {
     remember()
     setRoute(!proxy)
   }
   function playbackError() {
+    if (dav) { useCloud('WebDAV 读取中断或文件格式不支持'); return }
     if (refreshes.current < 1) {
       refreshes.current++
       refresh()
@@ -266,18 +332,24 @@ export function MediaViewer({
   return (
     <Modal open={!!file} onClose={close} title={file?.name || '预览'} wide className="media-modal">
       <div className="media-toolbar">
-        <div className="delivery-toggle">
+        {dav ? (
+          <div className="delivery-toggle">
+            <button className="active" disabled><Wifi size={14} />{directSrc ? 'WebDAV · 内网直连' : '连接 WebDAV'}</button>
+            {cloudAvailable && <button onClick={() => useCloud()}>切换至 PikPak</button>}
+          </div>
+        ) : <div className="delivery-toggle">
           <button className={!proxy ? 'active' : ''} onClick={() => proxy && switchDelivery()}>
             <Wifi size={14} />
-            浏览器直连
+            {davAvailable ? 'PikPak 直连' : '浏览器直连'}
           </button>
           <button className={proxy ? 'active' : ''} onClick={() => !proxy && switchDelivery()}>
             <Server size={14} />
             服务器中转
           </button>
-        </div>
+          {davAvailable && <button disabled={q.isFetching} onClick={retryLocal}>重试 WebDAV</button>}
+        </div>}
         <div className="media-tools">
-          {file && type === 'video' && (
+          {!dav && file && type === 'video' && (
             <button
               className="button secondary potplayer-button"
               disabled={!!potplayer.busy || !canPlayExternally(file)}
@@ -292,7 +364,7 @@ export function MediaViewer({
               <span>{potplayer.busy ? '正在获取地址…' : '使用 PotPlayer 播放'}</span>
             </button>
           )}
-          {type === 'video' && current && q.data?.options.length === 1 && (
+          {!dav && type === 'video' && current && q.data?.options.length === 1 && (
             <span className="only-quality" title="PikPak 当前只提供这一档清晰度，可刷新播放地址重新获取">
               {current.original || current.id === '' ? '仅原画' : current.label}
             </span>
@@ -328,7 +400,7 @@ export function MediaViewer({
           <IconButton label="刷新播放地址" onClick={refresh} disabled={q.isFetching}>
             <RefreshCw size={16} />
           </IconButton>
-          {file && (
+          {file && !dav && (
             <a
               className="icon-button"
               aria-label="下载文件"
@@ -342,8 +414,31 @@ export function MediaViewer({
         </div>
       </div>
       <div className={`media-stage ${type} ${pdf ? 'pdf' : ''}`}>
-        {q.isLoading ? (
+        {q.isLoading || (dav && !directSrc && !askLogin) ? (
           <Loading />
+        ) : dav && askLogin ? (
+          <form className="dav-login" onSubmit={e => {
+            e.preventDefault()
+            const password = e.currentTarget.elements.namedItem('password') as HTMLInputElement
+            rememberDAV(dav.root, dav.username, password.value)
+            password.value = ''
+            setAskLogin(false)
+            setDavAttempt(n => n + 1)
+          }}>
+            <strong>连接家里的 WebDAV</strong>
+            <span>{dav.username} · {new URL(dav.root).host}</span>
+            <input autoFocus required type="password" aria-label="WebDAV 直连密码" name="password" maxLength={2048} autoComplete="off" placeholder="WebDAV 密码" />
+            <small>密码只在当前页面使用{dav.root.startsWith('http:') && '，HTTP 会明文传输'}</small>
+            <div>
+              {cloudAvailable && <button type="button" className="button secondary" onClick={() => useCloud()}>使用 PikPak</button>}
+              <button className="button primary">连接并播放</button>
+            </div>
+          </form>
+        ) : !cloudAvailable && onRecover && (q.error || cloudOnly) ? (
+          <EmptyState icon={Server} title="本地副本不可用" description="可以重试 WebDAV 或从 PikPak 恢复文件。">
+            <button className="button secondary" onClick={retryLocal}>重试 WebDAV</button>
+            <button className="button primary" onClick={onRecover}>恢复文件</button>
+          </EmptyState>
         ) : q.error ? (
           <ErrorState error={q.error} retry={refresh} />
         ) : !src ? (
@@ -362,11 +457,14 @@ export function MediaViewer({
               title={file?.name}
               playsInline
               onPlaying={() => {
+                stopWatch()
                 setCountdown(null)
                 playback.playing()
               }}
-              onPause={playback.pause}
+              onWaiting={monitorLocal}
+              onPause={() => { stopWatch(); playback.pause() }}
               onEnded={() => {
+                stopWatch()
                 playback.ended()
                 if (continuous && next?.available) {
                   scheduled.current = next.id
@@ -375,7 +473,10 @@ export function MediaViewer({
               }}
               onLoadedMetadata={resume}
               onCanPlay={resume}
-              onTimeUpdate={(detail) => playback.tick(detail.currentTime)}
+              onTimeUpdate={(detail) => {
+                if (detail.currentTime > 0) lastTime.current = detail.currentTime
+                playback.tick(detail.currentTime)
+              }}
               onError={playbackError}
             >
               <MediaProvider />

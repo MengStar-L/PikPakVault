@@ -399,7 +399,7 @@ export function Detail({
 }: DetailProps) {
   const { busy, update } = useVideoActions(account)
   const [expanded, setExpanded] = useState(false)
-  usePlaybackPreparation(v, account)
+  usePlaybackPreparation(v.webdav ? undefined : v, account)
   const [posterFailed, setPosterFailed] = useState(false)
   const seasons = [...new Set(show.videos.map((x) => x.season))]
   const episodes = show.videos.filter((x) => x.season === v.season)
@@ -566,6 +566,7 @@ export function Detail({
               <ExternalLink size={13} />
             </Link>
             <span>{bytes(v.size)}</span>
+            {v.webdav && <span className="dav-label">WebDAV 优先</span>}
             {collection?.online && (
               <button className="cinema-link" onClick={() => match(v)}>
                 <Search size={14} />

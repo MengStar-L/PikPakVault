@@ -1,0 +1,202 @@
+package vault
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+)
+
+func TestDAVTwoRoots(t *testing.T) {
+	a, call, list := newCinemaTest(t)
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "viewer" || pass != "test-pw" {
+			t.Error("missing WebDAV credentials")
+			w.WriteHeader(401)
+			return
+		}
+		switch r.Method {
+		case "PROPFIND":
+			if r.Header.Get("Depth") != "0" || r.URL.Path != "/inspect/番剧/" {
+				t.Errorf("directory request %s", r.URL.Path)
+			}
+			w.WriteHeader(207)
+			fmt.Fprint(w, `<D:multistatus xmlns:D="DAV:"><D:response><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>`)
+		case "HEAD":
+			probes.Add(1)
+			if r.URL.Path != "/inspect/番剧/晨光/Season 02/第 1 #?%.mkv" || r.URL.RawQuery != "" {
+				t.Errorf("bad relative path %s", r.URL)
+			}
+			w.Header().Set("Content-Length", "17179869184")
+			w.Header().Set("Content-Type", "video/x-matroska")
+		default:
+			t.Errorf("external endpoint used for streaming: %s", r.Method)
+			w.WriteHeader(405)
+		}
+	}))
+	defer server.Close()
+	if _, e := a.Store.DB.Exec("UPDATE nodes SET name='第 1 #?%.mkv',position=88 WHERE id='one'"); e != nil {
+		t.Fatal(e)
+	}
+	d := davInput{Enabled: true, URL: server.URL + "/inspect/番剧", Direct: "https://home.example.test/disks/media", Username: "viewer", Password: "test-pw"}
+	cfg := map[string]any{"kind": "series", "webdav": d}
+	root := "cinema/folders/library"
+	call("POST", root+"/webdav/test", d, 200)
+	call("PUT", root, cfg, 200)
+	config := call("GET", root+"/webdav", nil, 200)
+	if strings.Contains(config, "password") || strings.Contains(config, d.Password) {
+		t.Fatal("password returned")
+	}
+	var secret string
+	if err := a.Store.DB.QueryRow("SELECT secret FROM cinema_webdav").Scan(&secret); err != nil || strings.Contains(secret, d.Password) || strings.Contains(secret, "home.example") {
+		t.Fatal("unencrypted configuration")
+	}
+	if !list().Folders[0].WebDAV || !list().Items[0].WebDAV {
+		t.Error("missing WebDAV indicator")
+	}
+	if raw := call("GET", "cinema", nil, 200); strings.Contains(raw, server.URL) || strings.Contains(raw, "home.example") {
+		t.Error("config leaked into library")
+	}
+	call("GET", "files/one/media?prepare=1", nil, 200)
+	call("GET", "files/one/media?webdav=1&account=b", nil, 409)
+	call("GET", "files/other/media?webdav=1", nil, 409)
+	if probes.Load() != 0 {
+		t.Fatal("unexpected probe")
+	}
+	result := call("GET", "files/one/media?webdav=1&account=a", nil, 200)
+	var out struct {
+		Options []struct{ URL string }
+		File    Node
+	}
+	if json.Unmarshal([]byte(result), &out) != nil || len(out.Options) != 1 || out.File.Position != 88 || strings.Contains(result, d.Password) || strings.Contains(result, server.URL) {
+		t.Fatal(result)
+	}
+	parsed, e := url.Parse(out.Options[0].URL)
+	if e != nil || parsed.Host != "home.example.test" || parsed.Path != "/disks/media/晨光/Season 02/第 1 #?%.mkv" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
+		t.Fatal(parsed, e)
+	}
+	if probes.Load() != 1 {
+		t.Fatal(probes.Load())
+	}
+	d.Password = ""
+	call("POST", root+"/webdav/test", d, 200)
+	d.URL = "https://other.example.test/inspect/"
+	call("PUT", root, map[string]any{"kind": "movies", "webdav": d}, 400)
+	if list().Folders[0].Kind != "series" {
+		t.Fatal("partial save")
+	}
+	call("PUT", root, map[string]any{"kind": "auto"}, 200)
+	if !list().Folders[0].WebDAV {
+		t.Fatal("existing mapping lost")
+	}
+	archive := filepath.Join(t.TempDir(), "data.zip")
+	if e = a.Store.Backup(archive); e != nil {
+		t.Fatal(e)
+	}
+	src, e := ExtractBackup(archive, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer src.DB.Close()
+	dst, _ := testApp(t)
+	if e = replaceData(dst.Store, src); e != nil {
+		t.Fatal(e)
+	}
+	if restored, e := dst.readDAV(dst.Store.DB, "library"); e != nil || restored.Password != "test-pw" {
+		t.Fatal("credential rewrap", e)
+	}
+	call("DELETE", root, nil, 200)
+	if _, e := a.readDAV(a.Store.DB, "library"); e == nil {
+		t.Error("orphan credentials")
+	}
+}
+
+func TestDAVFallback(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		size string
+		typ  string
+	}{
+		{404, "10", "video/mp4"}, {401, "10", "video/mp4"}, {302, "10", "video/mp4"}, {200, "9", "video/mp4"}, {200, "10", "text/html"}, {200, "", "video/mp4"}, {200, "10", "video/mp4"},
+	} {
+		t.Run(fmt.Sprint(tc), func(t *testing.T) {
+			a, drive, h := playbackFixture(t)
+			var hits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				if r.Method != "HEAD" || r.URL.Path != "/movie.mp4" {
+					t.Error("wrong external request")
+				}
+				if tc.size != "" {
+					w.Header().Set("Content-Length", tc.size)
+				}
+				if tc.code == 302 {
+					w.Header().Set("Location", "/wrong")
+				}
+				w.Header().Set("Content-Type", tc.typ)
+				w.WriteHeader(tc.code)
+			}))
+			defer server.Close()
+			d := davInput{Enabled: true, URL: server.URL, Direct: "http://192.168.1.55:8080/local/"}
+			save := func() {
+				w := request(t, h, "PUT", "/api/v1/cinema/folders/root", map[string]any{"kind": "movies", "webdav": d}, "test-csrf")
+				if w.Code != 200 {
+					t.Fatal(w.Body.String())
+				}
+			}
+			save()
+			r := request(t, h, "GET", "/api/v1/files/movie/media?account=a&webdav=1", nil, "")
+			hit := tc.code == 200 && tc.size == "10" && tc.typ == "video/mp4"
+			if r.Code != 200 || hits.Load() != 1 || strings.Contains(r.Body.String(), d.Direct) != hit || strings.Contains(r.Body.String(), "media.example.test") == hit || (drive.calls["get"] == 0) != hit {
+				t.Fatal(r.Code, hits.Load(), drive.calls, r.Body.String())
+			}
+			cloud := request(t, h, "GET", "/api/v1/files/movie/media?account=a", nil, "")
+			if hits.Load() != 1 || !strings.Contains(cloud.Body.String(), "media.example.test") {
+				t.Fatal("manual cloud route")
+			}
+			assets := fstest.MapFS{"index.html": {Data: []byte("html")}, "vault-dav.js": {Data: []byte("// sw")}}
+			for _, file := range []string{"/", "/vault-dav.js"} {
+				public := httptest.NewRecorder()
+				a.Handler(assets).ServeHTTP(public, httptest.NewRequest("GET", file, nil))
+				if strings.Contains(public.Header().Get("Content-Security-Policy"), "192.168.1.55") {
+					t.Fatal("anonymous HTML leaks the router address")
+				}
+				header := request(t, a.Handler(assets), "GET", file, nil, "").Header().Get("Content-Security-Policy")
+				if !strings.Contains(header, "http://192.168.1.55:8080") || strings.Contains(header, server.URL) {
+					t.Fatal("incorrect CSP", header)
+				}
+			}
+			d.Enabled = false
+			save()
+			request(t, h, "GET", "/api/v1/files/movie/media?account=a&webdav=1", nil, "")
+			if hits.Load() != 1 {
+				t.Fatal("disabled mapping still used")
+			}
+			if _, err := a.readDAV(a.Store.DB, "root"); err == nil {
+				t.Error("credentials still present")
+			}
+		})
+	}
+}
+
+func TestDAVRootValidation(t *testing.T) {
+	for _, raw := range []string{"http://public.example/path", "https://me:pw@home.test/dav/", "https://home.test/dav?key=x", "http://169.254.169.254/", "https://home.test/%2e%2e/", "file:///folder", ""} {
+		if _, e := davRoot(raw, false); e == nil {
+			t.Error("accepted", raw)
+		}
+	}
+	if _, err := davRoot("http://127.0.0.1:9989/media/", false); err != nil {
+		t.Fatal("private frp listener", err)
+	}
+	if _, err := davRoot("", true); err == nil {
+		t.Fatal("missing internal playback address")
+	}
+}

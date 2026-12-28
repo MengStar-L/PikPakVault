@@ -25,7 +25,7 @@ type Store struct {
 	key []byte
 }
 
-const currentSchemaVersion = 5
+const currentSchemaVersion = 6
 
 func ID() string {
 	b := make([]byte, 16)
@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY,kind TEXT NOT NULL,link 
 CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY,parent_id TEXT NOT NULL DEFAULT 'root',name TEXT NOT NULL,kind TEXT NOT NULL,size INTEGER NOT NULL DEFAULT 0,hash TEXT NOT NULL DEFAULT '',mime TEXT NOT NULL DEFAULT '',source_id TEXT NOT NULL DEFAULT '',source_path TEXT NOT NULL DEFAULT '',source_key TEXT NOT NULL DEFAULT '',favorite INTEGER NOT NULL DEFAULT 0,trashed INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL,modified INTEGER NOT NULL,opened INTEGER NOT NULL DEFAULT 0,position REAL NOT NULL DEFAULT 0,played_at INTEGER NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,watched INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1);
 INSERT OR IGNORE INTO nodes(id,parent_id,name,kind,created,modified) VALUES('root','','My files','folder',0,0);
 CREATE TABLE IF NOT EXISTS cinema_folders (node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,kind TEXT NOT NULL,online INTEGER NOT NULL,added INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS cinema_webdav (node_id TEXT PRIMARY KEY REFERENCES cinema_folders(node_id) ON DELETE CASCADE,secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cinema_matches (lookup TEXT PRIMARY KEY,payload TEXT NOT NULL,checked INTEGER NOT NULL,manual INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS nodes_parent ON nodes(parent_id,trashed);
 CREATE INDEX IF NOT EXISTS nodes_source ON nodes(source_id,source_path);

@@ -253,6 +253,62 @@
   flex: 1;
   min-width: 0;
 }
+.dav-config {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.dav-config fieldset, .dav-login {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #f5f8ff;
+  margin: 12px 0 0;
+  border: 1px solid #e2e9fb;
+  color: var(--ink);
+}
+.dav-config fieldset label {
+  display: grid;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 6px;
+}
+.dav-config fieldset input, .dav-login input {
+  width: 100%;
+  min-width: 0;
+  background: white;
+  border: 1px solid #dbe3f6;
+  border-radius: 9px;
+  padding: 9px 11px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink);
+}
+.dav-credentials {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 12px;
+}
+.dav-test, .dav-login div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.dav-login div { justify-content: flex-end; }
+.dav-config small, .dav-login small { margin: 0; font-size: 12px; line-height: 1.55; }
+.dav-login {
+  width: min(370px, 94%);
+  gap: 10px;
+  margin: auto;
+  background: #fff;
+}
+.dav-login span, .dav-login small { color: var(--muted); overflow-wrap: anywhere; }
+.dav-test span, .dav-label { color: #0b805d; font-size: 12px; }
+.media-toolbar .delivery-toggle { flex-wrap: wrap; }
 button.cinema-option:hover {
   background: var(--wash);
 }

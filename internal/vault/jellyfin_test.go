@@ -140,6 +140,25 @@ func TestJellyfinFindroid(t *testing.T) {
 	art := "items/" + ep.ID + "/Images/Primary?tag=" + url.QueryEscape(ep.ImageTags["Primary"])
 	saved := token
 	token = ""
+	local := "Videos/" + ep.ID + "/WebDAV?mediaSourceId=" + url.QueryEscape(info.MediaSources[0].ID)
+	if !strings.Contains(do("GET", local, nil, 200), `"available":false`) {
+		t.Fatal("unexpected local playback")
+	}
+	do("GET", local+"x", nil, 401)
+	do("GET", strings.Replace(local, ep.ID, episodes[1].ID, 1), nil, 401)
+	dav := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if r.Method != "HEAD" || !ok || user != "reader" || password != "private-pass" || r.URL.Path != "/check/晨光/Season 02/01.mkv" {
+			t.Error("invalid external check", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Length", "17179869184")
+	}))
+	defer dav.Close()
+	call("PUT", "cinema/folders/library", jfObject{"kind": "auto", "webdav": davInput{Enabled: true, URL: dav.URL + "/check/", Direct: "http://192.168.1.20:8888/movies/", Username: "reader", Password: "private-pass"}}, 200)
+	found := do("GET", local, nil, 200)
+	if !strings.Contains(found, `"available":true`) || !strings.Contains(found, "192.168.1.20:8888/movies/") || !strings.Contains(found, "01.mkv") || strings.Contains(found, "private-pass") || strings.Contains(found, dav.URL) || strings.Contains(found, saved) {
+		t.Fatal("invalid local playback response")
+	}
 	if do("GET", stream, nil, 206) != "ok" {
 		t.Fatal("stream")
 	}
@@ -151,6 +170,7 @@ func TestJellyfinFindroid(t *testing.T) {
 		t.Fatal(err)
 	}
 	do("GET", stream, nil, 401)
+	do("GET", local, nil, 401)
 	if err = a.Store.Set("active_account", "a"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +179,7 @@ func TestJellyfinFindroid(t *testing.T) {
 	do("GET", "Items", nil, 401)
 	token = ""
 	do("GET", stream, nil, 401)
+	do("GET", local, nil, 401)
 	do("GET", art, nil, 401)
 }
 

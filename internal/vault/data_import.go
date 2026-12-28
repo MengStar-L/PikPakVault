@@ -35,6 +35,9 @@ func backupTables(s *Store) []string {
 	if version >= 5 {
 		tables = append(tables, "cinema_folders", "cinema_matches")
 	}
+	if version >= 6 {
+		tables = append(tables, "cinema_webdav")
+	}
 	return tables
 }
 
@@ -173,6 +176,9 @@ func validateBackup(s *Store) error {
 	}
 	if version >= 3 {
 		secretTables = append(secretTables, "rss_subscriptions")
+	}
+	if version >= 6 {
+		secretTables = append(secretTables, "cinema_webdav")
 	}
 	for _, table := range secretTables {
 		rows, e := s.DB.Query(`SELECT secret FROM ` + table)
@@ -380,7 +386,7 @@ func replaceData(dst, src *Store) error {
 		return e
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"cinema_folders", "cinema_matches", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
+	for _, table := range []string{"cinema_webdav", "cinema_folders", "cinema_matches", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
 		if _, e = tx.Exec(`DELETE FROM ` + table); e != nil {
 			return e
 		}
@@ -410,7 +416,7 @@ func replaceData(dst, src *Store) error {
 				break
 			}
 			for i, col := range cols {
-				if col == "secret" && (table == "accounts" || table == "sources" || table == "teldrive_monitors" || table == "rss_subscriptions") {
+				if col == "secret" && (table == "accounts" || table == "sources" || table == "teldrive_monitors" || table == "rss_subscriptions" || table == "cinema_webdav") {
 					var raw json.RawMessage
 					secret, ok := values[i].(string)
 					if !ok {

@@ -182,6 +182,8 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	private.HandleFunc("POST /api/v1/accounts/{id}/verification", a.endpoint(a.accountVerificationPrepare))
 	private.HandleFunc("POST /api/v1/accounts/verification/complete", a.endpoint(a.accountVerificationComplete))
 	private.HandleFunc("GET /api/v1/cinema", a.endpoint(a.cinemaList))
+	private.HandleFunc("GET /api/v1/cinema/folders/{id}/webdav", a.endpoint(a.davConfig))
+	private.HandleFunc("POST /api/v1/cinema/folders/{id}/webdav/test", a.endpoint(a.davTest))
 	private.HandleFunc("PUT /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaAdd))
 	private.HandleFunc("DELETE /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaRemove))
 	private.HandleFunc("POST /api/v1/cinema/match/{id}", a.endpoint(a.cinemaMatch))
@@ -245,7 +247,17 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 				http.Error(w, "Frontend is not built", 503)
 				return
 			}
-			if r.URL.Path == "/account-verification" {
+			if name == "index.html" || name == "vault-dav.js" {
+				h := w.Header()
+				if cookie, err := r.Cookie("vault_session"); err == nil {
+					var expires int64
+					if a.Store.DB.QueryRow("SELECT expires FROM sessions WHERE id=?", tokenHash(cookie.Value)).Scan(&expires) == nil && expires > now() {
+						h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "connect-src 'self' https:;", "connect-src 'self' https:"+a.davConnectSources()+";", 1))
+					}
+				}
+				h.Add("Vary", "Cookie")
+			}
+			if r.URL.Path == "/account-verification" || name == "vault-dav.js" {
 				w.Header().Set("Cache-Control", "no-store")
 			} else if name == "index.html" {
 				w.Header().Set("Cache-Control", "no-cache")
@@ -279,7 +291,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	})
 }
 
-var Version = "0.3.21"
+var Version = "0.3.22"
 
 func (a *App) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1683,6 +1695,30 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	if expected := q.Get("account"); expected != "" && expected != account {
 		return fail(409, "账号已切换，请刷新后重试")
+	}
+	if q.Get("webdav") == "1" || q.Get("prepare") == "1" {
+		if f, ok := a.davFile(r.Context(), r.PathValue("id"), account); ok {
+			if q.Get("prepare") == "1" {
+				// Never wake the disk or ask PikPak for a link just for hovering.
+				writeJSON(w, 200, map[string]string{"origin": ""})
+				return nil
+			}
+			if f.matches(r.Context()) {
+				fresh, valid := a.davFile(r.Context(), f.video.ID, account)
+				if !valid || fresh.url != f.url || fresh.config != f.config || fresh.video.Size != f.video.Size || fresh.video.Revision != f.video.Revision {
+					return fail(409, "文件或目录设置已变化，请刷新后重试")
+				}
+				n := fresh.video.Node
+				_, _ = a.Store.DB.Exec(`UPDATE nodes SET opened=? WHERE id=?`, now(), n.ID)
+				dav := map[string]string{"root": f.config.Direct, "username": f.config.Username}
+				writeJSON(w, 200, map[string]any{"file": n, "webdav": dav, "proxy_default": false,
+					"options": []map[string]any{{"id": "", "url": f.direct, "original": true, "label": "WebDAV 原画"}}})
+				return nil
+			}
+			if f.video.RemoteID == "" || (f.video.State != "present" && f.video.State != "drift" && f.video.State != "unknown") {
+				return fail(409, "WebDAV 没有可播放的副本，PikPak 文件需要恢复")
+			}
+		}
 	}
 	n, f, e := a.playbackFile(r.Context(), account, r.PathValue("id"), q.Get("refresh") == "1")
 	if e != nil {

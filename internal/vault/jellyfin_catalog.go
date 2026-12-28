@@ -221,7 +221,7 @@ func (x *jfItem) dto(c *jfCatalog) jfObject {
 		d["ParentIndexNumber"] = v.Season
 	}
 	if x.playable() {
-		if v.RemoteID == "" || v.Transfer != nil || (v.State != "present" && v.State != "drift" && v.State != "unknown") {
+		if v.Transfer != nil || !v.WebDAV && (v.RemoteID == "" || v.State != "present" && v.State != "drift" && v.State != "unknown") {
 			d["PlayAccess"] = "None"
 			d["LocationType"] = "Virtual"
 		}

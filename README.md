@@ -45,7 +45,7 @@ PikPak Vault 是一个独立登录的个人资源库。输入磁链或 PikPak �
 从 [Releases](https://github.com/MengStar-L/PikPakVault/releases/latest) 下载对应架构安装包与 `SHA256SUMS`，也可以执行：
 
 ```bash
-version=0.3.21
+version=0.3.22
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -104,6 +104,30 @@ curl -fsS http://127.0.0.1:5675/healthz
 ## 手机和电视
 
 服务端提供 [影视库兼容接口](docs/API.md#findroid-兼容接口)，供适配版 Findroid 测试使用。可在「影视库 → 管理媒体库」复制服务器地址。客户端使用用户名 `vault` 和网页访问密码登录，与网页共用目录、收藏和播放记录。通过外网访问时请使用 HTTPS。切换账号后需要重新登录。本次发布不包含安卓安装包。
+
+### WebDAV 本地优先播放
+
+在「影视库 → 管理媒体库 → 目录设置」勾选「优先从 WebDAV 播放」。每个影视目录可以单独设置两个文件夹地址，两个地址应指向硬盘上的同一目录。
+
+| 配置 | 示例 | 用途 |
+| --- | --- | --- |
+| 外部检查地址 | `https://check.example.com/dav/电影/` | Vault 服务端只检查目录和文件信息。使用 frp 私有隧道时也可以填服务端本机的隧道入口，如 `http://127.0.0.1:18080/dav/电影/`。 |
+| 内部播放地址 | `https://nas.home.example.com/dav/电影/` | 播放设备在家中直接读取文件，视频数据不经 Vault 或外部检查地址。 |
+
+例如将「我的文件/电影」映射到上表两个地址后，播放「电影/星空/正片.mkv」时只拼接 `星空/正片.mkv`。点击「测试外部检查地址」用 `PROPFIND Depth: 0` 验证目录。播放时服务端用 `HEAD` 核对文件路径与字节数，浏览器从内部地址读取第一个字节，验证分段读取及总大小。不会扫描整块硬盘、下载整部影片、自动导入新文件或修改 WebDAV 内容。路径和大小相同仍可能是不同文件，本功能不做全文件哈希比对。
+
+命中时网页播放器显示「WebDAV · 内网直连」。外部检查失败、内网无法访问、分段读取失败时自动回退 PikPak，也可手动切换。两种来源共用进度，PikPak 缺失时仍可从影视库尝试本地播放。适配版 Findroid 需升级到支持 WebDAV 的客户端，旧版和 PotPlayer 维持原有链路。
+
+- 建议使用专用只读账号。外部检查地址仅需允许 Vault 服务器访问，建议使用私有隧道或限制来源 IP。服务器加密保存检查凭据，完整备份包含这份配置。浏览器直连使用同一用户名，首次需要时输入密码，刷新或退出后需重新输入。密码不会拼进播放 URL。
+- 用 HTTPS 访问 Vault，并允许浏览器访问本地网络。建议内部地址也用 HTTPS。HTTP 私网 IP 仅适合可信内网，密码会明文传输，部分浏览器会阻止请求。新加 HTTP 地址或登录后需刷新页面以更新连接许可。
+- 内部 WebDAV 或反向代理需支持 Basic 认证、单段 `Range`、`206` 和 `Content-Range`。跨域时允许 Vault 的确切网页来源，放行无需登录的 `OPTIONS` 预检，并在响应（含 206 和 401）设置以下头。示例中的网页域名换成你的实际来源，含非默认端口。
+
+```http
+Access-Control-Allow-Origin: https://vault.example.com
+Access-Control-Allow-Methods: GET, HEAD, OPTIONS
+Access-Control-Allow-Headers: Authorization, Range
+Access-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length
+```
 
 ## 网页播放
 
@@ -181,7 +205,7 @@ TelDrive 下载上传会优先继续已有完整缓存和上传凭据的任务�
 sudo journalctl -u pikpak-vault-update -n 60 --no-pager
 sudo cat /var/lib/pikpak-vault-updater/status.json
 # 将版本号替换为实际新版本
-sudo bash deploy/update.sh v0.3.21
+sudo bash deploy/update.sh v0.3.22
 ```
 
 更新源默认是本仓库的公开 Releases，可在 root 管理的环境配置中设置 `VAULT_UPDATE_REPOSITORY=owner/repository`。Windows 和 Docker 支持检查与下载链接；网页自动安装仅用于上述 systemd 安装方式。Docker 更新请重新构建镜像并保留数据卷。
@@ -229,7 +253,7 @@ go test ./...
 go run ./cmd/vault serve --data ./data --listen 127.0.0.1:5675
 
 # Linux 双架构发布包
-bash scripts/build.sh 0.3.21
+bash scripts/build.sh 0.3.22
 ```
 
 前端 React 19 + TypeScript + Vite + Tailwind / Radix / Motion，后端 Go `net/http` + SQLite。前端产物嵌入可执行文件。开发热更新使用 `npm run dev --prefix web`。Docker 可执行 `docker compose up -d --build`。
