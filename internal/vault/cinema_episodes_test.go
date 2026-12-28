@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -84,9 +85,9 @@ func TestCinemaEpisodeMetadataAndJellyfin(t *testing.T) {
 	if _, err := a.Store.DB.Exec("INSERT INTO cinema_matches(lookup,payload,checked,manual) VALUES(?,?,?,1)", v.lookup(), jsonText(f), now()); err != nil {
 		t.Fatal(err)
 	}
-	count := 0
+	var count atomic.Int32
 	a.catalog.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		count++
+		count.Add(1)
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || strings.Contains(r.URL.String(), "library") {
 			t.Fatal("private data sent")
 		}
@@ -103,6 +104,11 @@ func TestCinemaEpisodeMetadataAndJellyfin(t *testing.T) {
 			body = `[{"name":"Morning"}]`
 		case "/shows/13/episodes":
 			body = `[{"season":1,"number":1,"name":"Sun","airdate":"2024-07-14","image":{"medium":"https://static.tvmaze.com/one.jpg"}},{"season":1,"number":2,"airdate":"2024-10-01","image":{"medium":"https://static.tvmaze.com/other.jpg"}},{"season":2,"number":1,"name":"Wrong season"}]`
+		case "/w/api.php":
+			if r.URL.Host != "zh.wikipedia.org" || r.URL.Query().Get("page") != "晨光 (第一季)" {
+				t.Fatal(r.URL)
+			}
+			body = wikiFixture("晨光 (第一季)", "2024年7月13日")
 		default:
 			t.Fatal(r.URL)
 		}
@@ -112,7 +118,7 @@ func TestCinemaEpisodeMetadataAndJellyfin(t *testing.T) {
 	if err = json.Unmarshal([]byte(call("GET", "cinema/episodes/one", nil, 200)), &eps); err != nil {
 		t.Fatal(err)
 	}
-	if len(eps) != 2 || eps[1].Name != "清晨" || eps[1].Summary != "日出" || eps[1].Still != "https://static.tvmaze.com/one.jpg" || eps[2].Still != "" {
+	if len(eps) != 2 || eps[1].Name != "清晨" || eps[1].Summary != "日出" || eps[1].Still != "https://static.tvmaze.com/one.jpg" || eps[2].Still != "" || eps[2].Name != "晨风" {
 		t.Fatal(eps)
 	}
 	call("GET", "cinema/episodes/one", nil, 200)
@@ -160,13 +166,13 @@ func TestCinemaEpisodeMetadataAndJellyfin(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(still)), Request: r}, nil
 	})}
 	link := "items/" + jfVideoID("one") + "/Images/Primary?tag=" + ep.ImageTags["Primary"]
-	if !bytes.Equal(get(link, false, 200), still) || count != 4 {
-		t.Fatal("wrong image or uncached season", count)
+	if !bytes.Equal(get(link, false, 200), still) || count.Load() != 5 {
+		t.Fatal("wrong image or uncached season", count.Load())
 	}
 	get(link+"x", false, 401)
 	call("PUT", "cinema/folders/library", jfObject{"kind": "auto", "online": false}, 200)
 	call("GET", "cinema/episodes/one", nil, 409)
-	if strings.Contains(string(get(path, true, 200)), "清晨") || count != 4 {
+	if strings.Contains(string(get(path, true, 200)), "清晨") || count.Load() != 5 {
 		t.Fatal("online metadata used for offline library")
 	}
 }

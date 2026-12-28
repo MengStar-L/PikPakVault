@@ -45,7 +45,7 @@ PikPak Vault 是一个独立登录的个人资源库。输入磁链或 PikPak �
 从 [Releases](https://github.com/MengStar-L/PikPakVault/releases/latest) 下载对应架构安装包与 `SHA256SUMS`，也可以执行：
 
 ```bash
-version=0.3.25
+version=0.3.26
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -98,7 +98,8 @@ curl -fsS http://127.0.0.1:5675/healthz
 
 - 自动匹配会尝试完整片名、中外文分段和资料源确认的别名。剧集可用 TVmaze 的日文别名和首播年份查找 Bangumi 中文条目。自动匹配结果缓存 7 天，未命中缓存 12 小时。单部失败不会阻断后续影片。详情页显示失败原因，「重试」可跳过未命中缓存。网络异常时保留已有资料。匹配有误时在详情内选择「重新匹配」，手动选择会一直保留，直到恢复自动匹配。
 - 合集目录中的排序编号和季号分开识别。例如「09 爱情公寓5.2020」归入《爱情公寓》第五季。各季可分别匹配，电影和番外按独立片名管理。文件名、目录和观看记录保持不变。
-- 进入某一季时按集号加载集名、简介、播出日期、时长和剧照。优先使用 Bangumi 中文集名，并通过 TVmaze 补充剧照和缺少的资料。简介保留资料源提供的语言。网页和安卓端共用服务端的分季缓存。
+- 进入某一季时，服务端按本季集号匹配集名、简介、播出日期、时长和剧照。集名和简介分别优先中文，缺少中文的字段保留原文。即使手动选择了 TVmaze，也能按已确认的别名和首播日期补充中文分集资料。网页和安卓端共用分季缓存。
+- Bangumi 和 TVmaze 缺少中文分集资料时，服务端还会用已匹配的公开剧名查询[番组百科](https://www.anibk.com/)和[中文维基百科](https://zh.wikipedia.org/)。分集资料链接指向对应条目。维基百科摘录来自条目贡献者，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 提供，已转换为简体、整理格式并按长度截取。关闭目录联网匹配会一并停用这些查询。
 - 未找到在线海报或剧照、图片加载失败或关闭联网匹配时，复用已有缩略图缓存。缓存未命中才请求 PikPak 缩略图。不会为封面下载整段视频或解码大文件。
 - 服务器缩略图缓存位于数据目录下的 `cover-cache`，定期按 30 天和 256 MiB 清理。完整备份保留影视目录、匹配资料和播放记录，不包含可重新获取的图片缓存。
 
@@ -209,7 +210,7 @@ TelDrive 下载上传会优先继续已有完整缓存和上传凭据的任务�
 sudo journalctl -u pikpak-vault-update -n 60 --no-pager
 sudo cat /var/lib/pikpak-vault-updater/status.json
 # 将版本号替换为实际新版本
-sudo bash deploy/update.sh v0.3.25
+sudo bash deploy/update.sh v0.3.26
 ```
 
 更新源默认是本仓库的公开 Releases，可在 root 管理的环境配置中设置 `VAULT_UPDATE_REPOSITORY=owner/repository`。Windows 和 Docker 支持检查与下载链接；网页自动安装仅用于上述 systemd 安装方式。Docker 更新请重新构建镜像并保留数据卷。
@@ -257,7 +258,7 @@ go test ./...
 go run ./cmd/vault serve --data ./data --listen 127.0.0.1:5675
 
 # Linux 双架构发布包
-bash scripts/build.sh 0.3.25
+bash scripts/build.sh 0.3.26
 ```
 
 前端 React 19 + TypeScript + Vite + Tailwind / Radix / Motion，后端 Go `net/http` + SQLite。前端产物嵌入可执行文件。开发热更新使用 `npm run dev --prefix web`。Docker 可执行 `docker compose up -d --build`。

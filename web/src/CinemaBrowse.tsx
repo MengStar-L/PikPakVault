@@ -447,6 +447,9 @@ export function Detail({
     retry: false,
   })
   const byNumber = detailsEnabled ? details.data : undefined
+  const episodeData = Object.values(byNumber ?? {})
+  const wikiPage = episodeData.find((item) => item.wiki_page)?.wiki_page
+  const animeID = episodeData.find((item) => item.anime_id)?.anime_id
   const activeEpisode = byNumber?.[v.episode || 0]
   const loadingStills = !!(collection?.online && (!v.matched || (detailsEnabled && details.isLoading)))
   const counted = overview ? show.videos : episodes
@@ -632,7 +635,24 @@ export function Detail({
               已看 {completed} / {counted.length}
             </span>
             {!overview && loadingStills && <small className="episode-source" role="status">正在匹配分集…</small>}
-            {byNumber && Object.values(byNumber).some((ep) => ep.still) && (
+            {detailsEnabled && details.isError && (
+              <button className="episode-source" onClick={() => void details.refetch()}>分集加载失败 · 重试</button>
+            )}
+            {byNumber && !details.isError && !loadingStills && !episodeData.some((ep) => ep.name) && (
+              <small className="episode-source">暂未获取到分集标题</small>
+            )}
+            {animeID && (
+              <a className="episode-source" href={'https://www.anibk.com/bk/' + animeID} target="_blank" rel="noreferrer">
+                番组百科 <ExternalLink size={12} />
+              </a>
+            )}
+            {wikiPage && (
+              <a className="episode-source" href={'https://zh.wikipedia.org/?curid=' + wikiPage} target="_blank"
+                rel="noreferrer" title="分集资料摘自中文维基百科，由条目贡献者以 CC BY-SA 4.0 授权，已简化排版并可能截短">
+                中文维基百科 <ExternalLink size={12} />
+              </a>
+            )}
+            {episodeData.some((ep) => ep.still) && (
               <a className="episode-source" href="https://www.tvmaze.com/" target="_blank" rel="noreferrer">
                 剧照来自 TVmaze <ExternalLink size={12} />
               </a>
@@ -702,7 +722,9 @@ export function Detail({
                       {info && meta && <span className="episode-meta">{meta}</span>}
                       {info?.summary ? (
                         <span className="episode-summary">{info.summary}</span>
-                      ) : <span>{info?.original && info.original !== info.name ? info.original : x.name}</span>}
+                      ) : info?.original && info.original !== info.name ? (
+                        <span>{info.original}</span>
+                      ) : !info?.name && !/^\d+\.\w+$/.test(x.name) && <span>{x.name}</span>}
                     </button>
                     <div className="episode-time">
                       {progressLabel(x)}

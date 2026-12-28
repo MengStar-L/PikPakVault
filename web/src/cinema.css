@@ -1518,6 +1518,9 @@ button.cinema-option:hover {
   margin-bottom: 6px;
   overflow-wrap: anywhere;
 }
+.cinema-seasons .cinema-section-head {
+  flex-wrap: wrap;
+}
 .cinema-section-head .episode-source {
   display: inline-flex;
   align-items: center;

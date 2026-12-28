@@ -32,3 +32,5 @@ The application downloads aria2 1.37.0 as a separate executable; it is not linke
 
 - [Bangumi API](https://github.com/bangumi/api/blob/master/open-api/v0.yaml) supplies subject information and artwork links. Each matched title links to its source on [Bangumi](https://bgm.tv/).
 - [TVmaze](https://www.tvmaze.com/api#licensing) provides series data under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). The film library links back to the corresponding TVmaze show. Summaries may be shortened and HTML formatting removed.
+- [AniBK](https://www.anibk.com/) provides additional Chinese anime episode titles and summaries at runtime. The episode list links to the source page.
+- [Chinese Wikipedia](https://zh.wikipedia.org/) contributors supply additional episode data under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Entries link back to the source article and its history. Text may be converted to simplified Chinese, reformatted and shortened.

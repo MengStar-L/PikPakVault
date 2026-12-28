@@ -1,9 +1,11 @@
 package vault
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,6 +17,8 @@ type episodeInfo struct {
 	Date     string `json:"date,omitempty"`
 	Still    string `json:"still,omitempty"`
 	Duration int    `json:"duration,omitempty"`
+	WikiPage int    `json:"wiki_page,omitempty"`
+	AnimeID  int    `json:"anime_id,omitempty"`
 }
 
 type episodeList map[int]episodeInfo
@@ -53,48 +57,9 @@ func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season 
 	if ok {
 		return previous
 	}
-	items := episodeList{}
-	var incomplete bool
-	if f.Source == "Bangumi" {
-		incomplete = c.bangumiEpisodes(ctx, f.ID, items) != nil
-	}
-	// Bangumi subjects have localized episode names but no stills. Only
-	// merge a TVmaze show when its identity and episode order are verified.
-	tv, err := c.tvEpisodes(ctx, f, season)
-	incomplete = incomplete || err != nil
-	hasPrimary := len(items) > 0
-	for number, other := range tv {
-		ep, found := items[number]
-		if hasPrimary && !found {
-			continue
-		}
-		if !sameAirdate(ep.Date, other.Date) {
-			continue
-		}
-		if ep.Name == "" {
-			ep.Name = other.Name
-		}
-		if ep.Summary == "" {
-			ep.Summary = other.Summary
-		}
-		if ep.Date == "" {
-			ep.Date = other.Date
-		}
-		if ep.Duration == 0 {
-			ep.Duration = other.Duration
-		}
-		ep.Still = other.Still
-		items[number] = ep
-	}
+	items, incomplete := c.lookupEpisodes(ctx, *f, season)
 	if incomplete {
-		for n, old := range previous {
-			if ep, exists := items[n]; !exists {
-				items[n] = old
-			} else if ep.Still == "" && sameAirdate(ep.Date, old.Date) {
-				ep.Still = old.Still
-				items[n] = ep
-			}
-		}
+		mergeEpisodes(items, previous, false)
 	}
 	if ctx.Err() != nil && len(items) == 0 {
 		return items
@@ -119,6 +84,92 @@ func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season 
 	}
 	c.episodes[key] = episodeCache{items, time.Now().Add(ttl)}
 	return items
+}
+
+// Keep the selected source's episode order. Text, artwork and technical
+// fields are independent: a translated title need not include a synopsis.
+func mergeEpisodes(items, extra episodeList, restrict bool) {
+	for n, other := range extra {
+		ep, found := items[n]
+		if (restrict && !found) || !sameAirdate(ep.Date, other.Date) {
+			continue
+		}
+		oldName, oldSummary := ep.Name, ep.Summary
+		if ep.Name == "" || (!chineseText(ep.Name) && chineseText(other.Name)) {
+			ep.Name = other.Name
+			ep.Original = cmp.Or(ep.Original, other.Original, oldName)
+		}
+		if ep.Summary == "" || (!chineseText(ep.Summary) && chineseText(other.Summary)) {
+			ep.Summary = other.Summary
+		}
+		if ep.Name != oldName || ep.Summary != oldSummary {
+			ep.WikiPage = cmp.Or(other.WikiPage, ep.WikiPage)
+			ep.AnimeID = cmp.Or(other.AnimeID, ep.AnimeID)
+		}
+		ep.Date = cmp.Or(ep.Date, other.Date)
+		ep.Duration = cmp.Or(ep.Duration, other.Duration)
+		ep.Still = cmp.Or(ep.Still, other.Still)
+		items[n] = ep
+	}
+}
+
+func needsChinese(items episodeList) bool {
+	for _, ep := range items {
+		if !chineseText(ep.Name) || !chineseText(ep.Summary) {
+			return true
+		}
+	}
+	return len(items) == 0
+}
+
+func (c *catalogSearch) lookupEpisodes(ctx context.Context, f filmInfo, season int) (episodeList, bool) {
+	items := episodeList{}
+	premiere := f.Date
+	var incomplete, restrict bool
+	// Reserve part of the web and Jellyfin deadlines for Chinese sources
+	// even if multiple requests to a primary catalogue stall.
+	primary, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if f.Source == "Bangumi" {
+		done := make(chan error, 1)
+		go func() { done <- c.bangumiEpisodes(primary, f.ID, items) }()
+		tv, err := c.tvEpisodes(primary, &f, season)
+		bgmErr := <-done
+		incomplete = bgmErr != nil || err != nil
+		restrict = len(items) > 0 && bgmErr == nil
+		mergeEpisodes(items, tv, restrict)
+	} else {
+		tv, err := c.tvEpisodes(primary, &f, season)
+		incomplete = err != nil
+		mergeEpisodes(items, tv, false)
+		restrict = len(tv) > 0
+		if season > 1 || premiere == "" {
+			premiere = items[1].Date
+		}
+		if needsChinese(items) {
+			local, err := c.localizedSubject(primary, &f, season, premiere)
+			incomplete = incomplete || err != nil
+			if local != nil {
+				f = *local
+				bgm := episodeList{}
+				err = c.bangumiEpisodes(primary, f.ID, bgm)
+				incomplete = incomplete || err != nil
+				mergeEpisodes(items, bgm, restrict)
+			}
+		}
+	}
+	anime := japaneseText(f.Original) || japaneseText(f.Name) || f.Platform == "TV" || slices.ContainsFunc(f.Aliases, japaneseText)
+	if anime && needsChinese(items) && ctx.Err() == nil {
+		local, err := c.animeEpisodes(ctx, f, premiere)
+		incomplete = incomplete || err != nil
+		mergeEpisodes(items, local, restrict)
+	}
+	if needsChinese(items) && ctx.Err() == nil {
+		local, err := c.wikiEpisodes(ctx, f, season, premiere)
+		incomplete = incomplete || err != nil
+		mergeEpisodes(items, local, restrict)
+	}
+	return items, incomplete || ctx.Err() != nil
 }
 
 func sameAirdate(a, b string) bool {
@@ -155,7 +206,7 @@ func (c *catalogSearch) bangumiEpisodes(ctx context.Context, id int, out episode
 				continue
 			}
 			info := cleanFilm(filmInfo{Name: row.NameCN, Original: row.Name, Summary: row.Desc})
-			out[int(n)] = episodeInfo{Name: info.Name, Original: row.Name, Summary: info.Summary, Date: row.Airdate, Duration: max(0, row.Duration)}
+			out[int(n)] = episodeInfo{Name: info.Name, Original: info.Original, Summary: info.Summary, Date: row.Airdate, Duration: max(0, row.Duration)}
 		}
 		offset += len(page.Data)
 		if len(page.Data) == 0 || offset >= page.Total {

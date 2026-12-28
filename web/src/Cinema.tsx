@@ -112,7 +112,7 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
           <input type="checkbox" checked={online} onChange={(e) => setOnline(e.target.checked)} />
           优先联网匹配海报和简介
         </label>
-        {online && <small>提取的片名会发送给 Bangumi，剧集还可能查询 TVmaze。私人目录可关闭。</small>}
+        {online && <small>片名用于查询 Bangumi、TVmaze，已匹配的剧名还可用于查询番组百科和中文维基百科。私人目录可关闭。</small>}
         {id === 'root' && <small>当前选择包含「我的文件」下所有已管理的视频。</small>}
         <section className="dav-config">
           <label>

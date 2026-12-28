@@ -21,7 +21,7 @@ import (
 
 type filmInfo struct {
 	Aliases  []string `json:"-"`
-	Platform string   `json:"-"`
+	Platform string   `json:"platform,omitempty"`
 	Source   string   `json:"source"`
 	ID       int      `json:"id"`
 	Name     string   `json:"name"`
@@ -112,6 +112,12 @@ type catalogSearch struct {
 }
 
 func (c *catalogSearch) request(ctx context.Context, endpoint, body string, out any) error {
+	return c.fetch(ctx, endpoint, body, "application/json", func(r io.Reader) error {
+		return json.NewDecoder(r).Decode(out)
+	})
+}
+
+func (c *catalogSearch) fetch(ctx context.Context, endpoint, body, accept string, read func(io.Reader) error) error {
 	// All destinations are fixed by the server. Never forward vault cookies,
 	// credentials, file links or directory paths to a metadata service.
 	method := "GET"
@@ -126,7 +132,7 @@ func (c *catalogSearch) request(ctx context.Context, endpoint, body string, out 
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	c.mu.Lock()
 	host := req.URL.Host
 	if c.next == nil {
@@ -163,7 +169,7 @@ func (c *catalogSearch) request(ctx context.Context, endpoint, body string, out 
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("catalog HTTP %d", resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
+	return read(io.LimitReader(resp.Body, 2<<20))
 }
 
 var htmlTags = regexp.MustCompile(`<[^>]*>`)
@@ -180,16 +186,34 @@ func safePoster(raw string) string {
 	return ""
 }
 func cleanFilm(f filmInfo) filmInfo {
+	f.Name = strings.TrimSpace(f.Name)
+	f.Original = strings.TrimSpace(f.Original)
 	f.Poster = safePoster(f.Poster)
 	f.Summary = strings.TrimSpace(html.UnescapeString(htmlTags.ReplaceAllString(f.Summary, " ")))
 	if text := []rune(f.Summary); len(text) > 700 {
 		f.Summary = string(text[:700]) + "…"
 	}
-	if f.Name == "" {
+	if f.Name == "" || (!chineseText(f.Name) && chineseText(f.Original)) {
 		f.Name = f.Original
 	}
 	return f
 }
+
+func chineseText(s string) bool {
+	han := false
+	for _, r := range s {
+		if unicode.In(r, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+			return false
+		}
+		han = han || unicode.Is(unicode.Han, r)
+	}
+	return han
+}
+
+func japaneseText(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.Hiragana, unicode.Katakana) })
+}
+
 func (c *catalogSearch) bangumi(ctx context.Context, title string) ([]filmInfo, error) {
 	var result struct {
 		Data []struct {
@@ -268,14 +292,52 @@ func (c *catalogSearch) tvmaze(ctx context.Context, title string) ([]filmInfo, e
 	return out, nil
 }
 func (c *catalogSearch) tvAliases(ctx context.Context, f *filmInfo) error {
-	var aka []struct{ Name string }
+	var aka []struct {
+		Name    string
+		Country struct{ Code string }
+	}
 	if err := c.request(ctx, fmt.Sprintf("https://api.tvmaze.com/shows/%d/akas", f.ID), "", &aka); err != nil {
 		return err
 	}
+	f.Aliases = []string{}
 	for _, a := range aka {
 		f.Aliases = append(f.Aliases, a.Name)
+		if chineseText(a.Name) && !chineseText(f.Name) && a.Country.Code != "JP" {
+			f.Name = a.Name
+		}
 	}
 	return nil
+}
+
+// A TVmaze selection may predate localization or be a manual match. Only
+// bridge to a unique subject with the same season and premiere, never by rank.
+func (c *catalogSearch) localizedSubject(ctx context.Context, f *filmInfo, season int, premiere string) (*filmInfo, error) {
+	if _, err := time.Parse(time.DateOnly, premiere); err != nil || f.Name == "" {
+		return nil, nil
+	}
+	if f.Aliases == nil && !chineseText(f.Name) && !japaneseText(f.Name) {
+		if err := c.tvAliases(ctx, f); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range append([]string{f.Name, f.Original}, f.Aliases...) {
+		if (!chineseText(name) && !japaneseText(name)) || utf8.RuneCountInString(name) > 120 {
+			continue
+		}
+		query := name
+		if season > 1 {
+			query += strconv.Itoa(season)
+		}
+		list, err := c.bangumi(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if b := bangumiSeason(list, name, premiere[:4], season); b != nil && sameAirdate(b.Date, premiere) {
+			return b, nil
+		}
+		break
+	}
+	return nil, nil
 }
 
 // TVmaze dates a show by its first season. If a release folder instead
@@ -674,24 +736,22 @@ func (c *catalogSearch) searchSeason(ctx context.Context, title, year string, se
 			}
 		}
 	}
-	// A verified romanized AKA can bridge to a localized Bangumi entry.
-	// Require the exact original title *and* the same premiere year. Keep
-	// the TVmaze result if the second service is unavailable or ambiguous.
-	if !manual && season == 1 && best != nil && best.Source == "TVmaze" && len(best.Date) >= 4 && !failed["Bangumi"] {
-		for _, alias := range best.Aliases {
-			if !strings.ContainsFunc(alias, func(r rune) bool { return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) }) || utf8.RuneCountInString(alias) > 120 || normalizedTitle(alias) == normalizedTitle(title) {
-				continue
+	if !manual && season == 1 && best != nil && best.Source == "TVmaze" && !failed["Bangumi"] && (!chineseText(best.Name) || !chineseText(best.Summary)) {
+		extra, cancel := context.WithTimeout(ctx, 3*time.Second)
+		local, _ := c.localizedSubject(extra, best, season, best.Date)
+		cancel()
+		if local != nil && (chineseText(local.Name) || chineseText(local.Summary)) {
+			merge([]filmInfo{*local})
+			if local.Poster == "" {
+				local.Poster = best.Poster
 			}
-			extra, cancel := context.WithTimeout(ctx, 2*time.Second)
-			localized, err := c.bangumi(extra, alias)
-			cancel()
-			if err == nil {
-				if match := exactFilm(localized, alias, best.Date[:4]); match != nil && match.Poster != "" {
-					best = match
-					merge(localized)
-				}
+			if local.Summary == "" || (!chineseText(local.Summary) && chineseText(best.Summary)) {
+				local.Summary = best.Summary
 			}
-			break
+			if !chineseText(local.Name) && chineseText(best.Name) {
+				local.Name = best.Name
+			}
+			best = local
 		}
 	}
 	if best != nil && best.Poster != "" {

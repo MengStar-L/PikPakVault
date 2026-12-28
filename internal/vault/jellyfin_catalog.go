@@ -216,6 +216,19 @@ func (x *jfItem) dto(c *jfCatalog) jfObject {
 	if x.kind == "Episode" {
 		ep := x.episode
 		d["Overview"] = ep.Summary
+		var links []jfObject
+		if ep.AnimeID > 0 {
+			links = append(links, jfObject{"Name": "番组百科", "Url": "https://www.anibk.com/bk/" + strconv.Itoa(ep.AnimeID)})
+		}
+		if ep.WikiPage > 0 {
+			links = append(links, jfObject{
+				"Name": "中文维基百科贡献者（CC BY-SA 4.0，分集资料摘录）",
+				"Url":  "https://zh.wikipedia.org/?curid=" + strconv.Itoa(ep.WikiPage),
+			})
+		}
+		if len(links) > 0 {
+			d["ExternalUrls"] = links
+		}
 		if ep.Original != "" {
 			d["OriginalTitle"] = ep.Original
 		}
