@@ -121,10 +121,11 @@ function FolderEditor({ initial, close, done }: { initial: Collection; close: ()
             优先从 WebDAV 播放
           </label>
           {dav.enabled && <fieldset disabled={testing || busy}>
-            <label>外部检查地址
+            <label>外部检查地址（HTTP / HTTPS）
               <input type="url" autoComplete="off" placeholder="https://dav.example.com/电影/" value={dav.url}
                 onChange={e => changeDAV({ url: e.target.value })} />
             </label>
+            {/^http:\/\//i.test(dav.url.trim()) && <small className="danger-text" role="status">外部检查使用 HTTP，文件路径和登录凭据会明文传输。公网建议使用 HTTPS。</small>}
             <label>内部播放地址
               <input type="url" autoComplete="off" placeholder="https://nas.home.example.com/电影/" value={dav.direct}
                 onChange={e => changeDAV({ direct: e.target.value })} />

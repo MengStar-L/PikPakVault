@@ -37,8 +37,13 @@ func davRoot(raw string, direct bool) (string, error) {
 	if ip != nil && (ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast()) {
 		return "", fail(400, "不支持此 WebDAV 地址")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (ip.IsPrivate() || !direct && (ip.IsLoopback() || u.Hostname() == "localhost"))) {
-		return "", fail(400, "请使用 HTTPS 地址，局域网内也可使用 HTTP + 私网 IP")
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", fail(400, "WebDAV 地址仅支持 HTTP 或 HTTPS")
+	}
+	// External checks can go through an HTTP tunnel. Only the playback URL
+	// is handed to clients and added to the browser's connect-src policy.
+	if direct && u.Scheme == "http" && !ip.IsPrivate() {
+		return "", fail(400, "内部播放地址使用 HTTP 时请填写私网 IP")
 	}
 	for _, part := range strings.Split(strings.Trim(u.Path, "/"), "/") {
 		if part != "" && ValidName(part) != nil {
@@ -165,6 +170,12 @@ func (c davInput) request(ctx context.Context, method, raw string) (*http.Respon
 	req.Header.Set("Accept-Encoding", "identity")
 	res, e := davHTTP.Do(req)
 	if e != nil {
+		if errors.Is(e, http.ErrSchemeMismatch) {
+			return nil, fail(502, "该端口返回了 HTTP 响应，请检查外部地址的协议和端口。若服务仅支持 HTTP，请手动改用 http://")
+		}
+		if req.URL.Scheme == "http" {
+			return nil, fail(502, "WebDAV 连接失败，请检查外部地址、端口和网络")
+		}
 		return nil, fail(502, "WebDAV 连接失败，请检查网络、地址和 HTTPS 证书")
 	}
 	return res, nil
@@ -245,7 +256,7 @@ func (f davFile) matches(ctx context.Context) bool {
 	return res.StatusCode == 200 && res.ContentLength == f.video.Size && (res.Header.Get("Content-Encoding") == "" || res.Header.Get("Content-Encoding") == "identity")
 }
 
-// Only permit plain HTTP connections to explicitly configured private hosts.
+// Browser playback only needs the configured private HTTP hosts.
 func (a *App) davConnectSources() string {
 	rows, err := a.Store.DB.Query("SELECT secret FROM cinema_webdav ORDER BY node_id")
 	if err != nil {

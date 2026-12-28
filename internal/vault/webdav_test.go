@@ -188,7 +188,15 @@ func TestDAVFallback(t *testing.T) {
 }
 
 func TestDAVRootValidation(t *testing.T) {
-	for _, raw := range []string{"http://public.example/path", "https://me:pw@home.test/dav/", "https://home.test/dav?key=x", "http://169.254.169.254/", "https://home.test/%2e%2e/", "file:///folder", ""} {
+	for _, raw := range []string{"http://public.example:5000/path", "http://203.0.113.7:5000/path", "http://[2001:db8::1]:5000/path"} {
+		if got, err := davRoot(raw, false); err != nil || got != raw+"/" {
+			t.Errorf("external HTTP %q: got %q, %v", raw, got, err)
+		}
+		if _, err := davRoot(raw, true); err == nil {
+			t.Error("accepted public HTTP for direct playback", raw)
+		}
+	}
+	for _, raw := range []string{"ftp://public.example/path", "http://me:pw@home.test/dav/", "https://me:pw@home.test/dav/", "https://home.test/dav?key=x", "http://169.254.169.254/", "https://home.test/%2e%2e/", "file:///folder", ""} {
 		if _, e := davRoot(raw, false); e == nil {
 			t.Error("accepted", raw)
 		}
@@ -198,5 +206,46 @@ func TestDAVRootValidation(t *testing.T) {
 	}
 	if _, err := davRoot("", true); err == nil {
 		t.Fatal("missing internal playback address")
+	}
+}
+
+func TestDAVExternalHTTPConfig(t *testing.T) {
+	a, call, _ := newCinemaTest(t)
+	const root = "cinema/folders/library"
+	d := davInput{Enabled: true, URL: "https://frp.example.test:5000", Direct: "http://192.168.1.1:5000", Username: "viewer", Password: "test-pw"}
+	save := func(status int) {
+		call("PUT", root, map[string]any{"kind": "series", "webdav": d}, status)
+	}
+	save(200)
+	d.URL = "http://frp.example.test:5000"
+	d.Password = ""
+	// Changing protocol must not silently reuse a saved HTTPS password.
+	save(400)
+	call("POST", root+"/webdav/test", d, 400)
+	d.Password = "new-test-pw"
+	save(200)
+	config, err := a.readDAV(a.Store.DB, "library")
+	if err != nil || config.URL != d.URL+"/" || config.Password != d.Password {
+		t.Fatal("external HTTP mapping was not saved correctly", err)
+	}
+	if got := a.davConnectSources(); got != " "+d.Direct {
+		t.Fatalf("unexpected browser playback hosts %q", got)
+	}
+	f, ok := a.davFile(t.Context(), "one", "a")
+	if !ok || !strings.HasPrefix(f.url, d.URL+"/") || !strings.HasPrefix(f.direct, d.Direct+"/") {
+		t.Fatal("external HTTP mapping did not resolve the two file paths")
+	}
+}
+
+func TestDAVWrongSchemeNoDowngrade(t *testing.T) {
+	_, call, _ := newCinemaTest(t)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("HTTPS probe retried over HTTP")
+	}))
+	defer s.Close()
+	d := davInput{Enabled: true, URL: "https" + strings.TrimPrefix(s.URL, "http"), Direct: "http://192.168.1.1:5000", Username: "viewer", Password: "test-pw"}
+	msg := call("POST", "cinema/folders/library/webdav/test", d, 502)
+	if !strings.Contains(msg, "http://") || strings.Contains(msg, d.Password) {
+		t.Fatal("unexpected protocol mismatch message", msg)
 	}
 }
