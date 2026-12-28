@@ -19,6 +19,7 @@ export type FilmInfo = {
   score?: number
 }
 export type EpisodeInfo = {
+  translated?: boolean
   wiki_page?: number
   anime_id?: number
   name?: string

@@ -60,6 +60,8 @@
 .security-panel input { min-width:0; color:var(--ink); background:#f9fbff; border:1px solid #dce4ef; border-radius:11px; padding:11px 13px }
 .security-panel .pref-row { margin-top:18px; padding:0; min-height:44px }
 .security-panel .pref-row p { margin:0 }
+.translation-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; margin-top:24px }
+.translation-actions .text-button { margin-right:auto; color:var(--muted) }
 .prefs-panel .update-body { padding:0 }
 .prefs-panel .update-version p,.prefs-panel .update-foot p,.release-preview details { color:var(--muted); font-size:13px }
 .prefs-panel .update-version strong { font-size:17px }
@@ -75,8 +77,8 @@
   .pref-facts>a,.pref-facts>div { min-height:42px; padding-block:9px }
 }
 @container (max-width: 560px) {
-  .prefs-nav { display:grid; grid-template-columns:repeat(4,1fr); margin-bottom:15px; gap:6px }
-  .prefs-nav button { font-size:13px; padding:0 0 12px; gap:6px; flex-direction:column }
+  .prefs-nav { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); margin-bottom:15px; gap:4px }
+  .prefs-nav button { font-size:clamp(11px,3.9cqi,13px); padding:0 0 12px; gap:6px; flex-direction:column }
   .prefs-nav i { right:12% }
   .prefs-panel,.library-snapshot { border-radius:14px }
   .prefs-aside { grid-template-columns:minmax(0,1fr) }

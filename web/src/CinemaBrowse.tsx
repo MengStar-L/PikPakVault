@@ -44,6 +44,8 @@ import {
 } from './cinemaModel'
 import type { Collection, EpisodeInfo, FilmInfo, Show, Video } from './cinemaModel'
 
+type EpisodeDetails = { episodes: Record<number, EpisodeInfo>; pending?: boolean; notice?: string }
+
 function Cover({
   video: v,
   account,
@@ -438,15 +440,32 @@ export function Detail({
   const episodes = show.videos.filter((x) => x.season === v.season)
   const overview = v.series && seasons.length > 1 && !seasonOpen
   const detailsEnabled = !!(v.series && v.season && !overview && collection?.online && v.lookup && v.metadata)
+  const client = useQueryClient()
+  const [refreshing, setRefreshing] = useState(false)
+  const detailKey = ['cinema-episodes', account, v.folder, v.lookup, v.season, v.metadata?.source, v.metadata?.id, v.artVersion]
+  const detailPath = '/cinema/episodes/' + encodeURIComponent(v.id)
   const details = useQuery({
-    queryKey: ['cinema-episodes', account, v.folder, v.lookup, v.season, v.metadata?.source, v.metadata?.id, v.artVersion],
+    queryKey: detailKey,
     queryFn: ({ signal }) =>
-      api<Record<number, EpisodeInfo>>('/cinema/episodes/' + encodeURIComponent(v.id), undefined, 'GET', { signal }),
+      api<EpisodeDetails>(detailPath + '?detail=1', undefined, 'GET', { signal }),
     enabled: detailsEnabled,
+    refetchInterval: (query) => query.state.data?.pending && !query.state.error ? 3000 : false,
     staleTime: 5 * 60_000,
     retry: false,
   })
-  const byNumber = detailsEnabled ? details.data : undefined
+  async function refreshEpisodes() {
+    setRefreshing(true)
+    try {
+      await client.cancelQueries({ queryKey: detailKey })
+      const result = await api<EpisodeDetails>(detailPath + '/refresh?detail=1', {}, 'POST')
+      client.setQueryData(detailKey, result)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  const byNumber = detailsEnabled ? details.data?.episodes : undefined
   const episodeData = Object.values(byNumber ?? {})
   const wikiPage = episodeData.find((item) => item.wiki_page)?.wiki_page
   const animeID = episodeData.find((item) => item.anime_id)?.anime_id
@@ -641,6 +660,21 @@ export function Detail({
             {byNumber && !details.isError && !loadingStills && !episodeData.some((ep) => ep.name) && (
               <small className="episode-source">暂未获取到分集标题</small>
             )}
+            {byNumber && !details.isError && (
+              <>
+                {details.data?.pending ? (
+                  <small className="episode-source" role="status">正在翻译分集资料…</small>
+                ) : (
+                  <>
+                    {details.data?.notice && !refreshing && <small className="episode-source">{details.data.notice}</small>}
+                    <button className="episode-source" disabled={refreshing} onClick={() => void refreshEpisodes()}>
+                      <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
+                      {refreshing ? '正在重新匹配…' : '重新获取中文资料'}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
             {animeID && (
               <a className="episode-source" href={'https://www.anibk.com/bk/' + animeID} target="_blank" rel="noreferrer">
                 番组百科 <ExternalLink size={12} />
@@ -715,6 +749,7 @@ export function Detail({
                     <button className="episode-info" title={x.name} aria-pressed={v.id === x.id} onClick={() => select(x)}>
                       <strong>
                         {name}
+                        {info?.translated && <small className="episode-translation">AI 翻译</small>}
                         {x.favorite && <Heart size={13} fill="currentColor" />}
                         {!x.transfer && !canWatch(x) && <small>待恢复</small>}
                       </strong>

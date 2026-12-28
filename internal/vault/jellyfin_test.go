@@ -99,11 +99,21 @@ func TestJellyfinFindroid(t *testing.T) {
 		t.Fatal("web history missing")
 	}
 	payload["PositionTicks"] = 98 * jfTicks
+	payload["Failed"] = true
+	do("POST", "Sessions/Playing/Stopped", payload, 204)
+	list("UserItems/Resume", 1)
+	delete(payload, "Failed")
+	do("POST", "Sessions/Playing/Progress", payload, 204)
+	list("UserItems/Resume", 0)
+	// Auto-advance can send no stop for the finished item, or a stale one.
+	payload["PositionTicks"] = 70 * jfTicks
 	do("POST", "Sessions/Playing/Stopped", payload, 204)
 	list("UserItems/Resume", 0)
 	if list("Shows/NextUp?enableResumable=false", 1)[0].ID != episodes[1].ID {
 		t.Fatal("next up")
 	}
+	do("POST", "UserItems/"+ep.ID+"/UserData", jfObject{"Played": false, "PlaybackPositionTicks": 96 * jfTicks}, 200)
+	list("UserItems/Resume", 0)
 	do("POST", "UserItems/"+episodes[1].ID+"/UserData", jfObject{"Played": false, "PlaybackPositionTicks": 9 * jfTicks, "IsFavorite": true}, 200)
 	list("Shows/NextUp?enableResumable=false", 0)
 	if list("UserItems/Resume", 1)[0].UserData.PlaybackPositionTicks != 9*jfTicks {

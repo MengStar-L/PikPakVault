@@ -16,6 +16,7 @@ import {
   Folder,
   HardDrive,
   KeyRound,
+  Languages,
   LoaderCircle,
   LockKeyhole,
   RefreshCw,
@@ -48,6 +49,7 @@ type Settings = Preferences & {
 }
 const sections = [
   { key: 'general', name: '常用设置', icon: SlidersHorizontal },
+  { key: 'translation', name: '影视翻译', icon: Languages },
   { key: 'backup', name: '数据备份', icon: Archive },
   { key: 'security', name: '访问安全', icon: LockKeyhole },
   { key: 'updates', name: '程序更新', icon: RefreshCw },
@@ -348,6 +350,7 @@ function SettingsForm({ settings, draft, setDraft }: DraftProps & { settings: Se
                 </div>
               </form>
             )}
+            {section.key === 'translation' && <TranslationPanel />}
             {section.key === 'backup' && <BackupPanel />}
             {section.key === 'security' && <PasswordPanel />}
             {section.key === 'updates' && <UpdatePanel />}
@@ -447,6 +450,84 @@ function BackupPanel() {
         </a>
       </div>
     </section>
+  )
+}
+
+type TranslationSettings = { enabled: boolean; url: string; model: string; has_key: boolean }
+const translationPath = '/settings/translation'
+
+function TranslationPanel() {
+  const client = useQueryClient()
+  const query = useQuery({
+    queryKey: ['translation-settings'],
+    queryFn: () => api<TranslationSettings>(translationPath),
+  })
+  const [draft, edit] = useState<Partial<TranslationSettings>>({})
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState<'save' | 'test' | 'clear'>()
+  if (query.isLoading) return <Loading />
+  if (!query.data) return <ErrorState error={query.error} retry={() => query.refetch()} />
+  const { enabled, url, model, has_key } = { ...query.data, ...draft }
+  const changedAddress = has_key && url.trim().replace(/\/+$/, '') !== query.data.url
+  const ready = !!(url.trim() && model.trim() && (key.trim() || (has_key && !changedAddress)))
+  async function submit(action: 'save' | 'test' | 'clear') {
+    if (busy || (action === 'clear' && !window.confirm('清除翻译设置、密钥和已缓存的译文？'))) return
+    setBusy(action)
+    try {
+      if (action === 'test') {
+        await api(translationPath + '/test', { enabled, url, model, key })
+        toast.success('已收到中文译文，接口可用')
+        return
+      }
+      const result = action === 'clear'
+        ? await api<TranslationSettings>(translationPath, undefined, 'DELETE')
+        : await api<TranslationSettings>(translationPath, { enabled, url, model, key }, 'PUT')
+      client.setQueryData(['translation-settings'], result)
+      void client.invalidateQueries({ queryKey: ['cinema-episodes'] })
+      edit({})
+      setKey('')
+      toast.success(action === 'clear' ? '已清除翻译设置和缓存' : '翻译设置已保存')
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  return (
+    <form className="prefs-panel security-panel" onSubmit={(event) => { event.preventDefault(); void submit('save') }}>
+      <h2><Languages size={19} />分集中文翻译</h2>
+      <div className="pref-row">
+        <span id="translation-enabled">缺少中文时使用大模型</span>
+        <button type="button" role="switch" aria-labelledby="translation-enabled" aria-checked={enabled}
+          className={'setting-switch' + (enabled ? ' enabled' : '')} disabled={!!busy}
+          onClick={() => edit({ ...draft, enabled: !enabled })}><span /></button>
+      </div>
+      <p>开启后，查看分集时只将仍缺中文的公开集名和简介发给下方服务。译文会缓存，测试和翻译可能产生费用。</p>
+      <label>
+        OpenAI 兼容接口
+        <input type="url" placeholder="https://api.openai.com/v1" value={url} required disabled={!!busy}
+          autoComplete="off" onChange={(e) => edit({ ...draft, url: e.target.value })} />
+      </label>
+      <p>支持 HTTPS 基础地址、/chat/completions 或 /responses 完整地址。</p>
+      <label>
+        模型名称
+        <input value={model} required maxLength={160} disabled={!!busy} placeholder="填写服务商提供的模型 ID"
+          onChange={(e) => edit({ ...draft, model: e.target.value })} />
+      </label>
+      <label>
+        API 密钥
+        <input type="password" autoComplete="new-password" value={key} disabled={!!busy} maxLength={4096}
+          placeholder={changedAddress ? '地址已更换，请重新输入密钥' : has_key ? '已加密保存，不修改请留空' : '输入接口密钥'}
+          required={!has_key || changedAddress} onChange={(e) => setKey(e.target.value)} />
+      </label>
+      <div className="translation-actions">
+        {has_key && <button type="button" className="text-button" disabled={!!busy} onClick={() => void submit('clear')}>清除配置</button>}
+        <button type="button" className="button secondary" disabled={!!busy || !ready} onClick={() => void submit('test')}>
+          {busy === 'test' && <LoaderCircle size={16} className="spin" />}测试翻译
+        </button>
+        <button className="button primary" disabled={!!busy || !ready}><Check size={16} />保存设置</button>
+      </div>
+    </form>
   )
 }
 

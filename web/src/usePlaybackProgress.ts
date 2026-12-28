@@ -13,6 +13,7 @@ type Playback = {
   time: number
   duration: number
   last: number
+  reportedEnd?: boolean
   lastFinal?: string
   pending: Promise<void>
 }
@@ -33,12 +34,13 @@ export function usePlaybackProgress(id: string | undefined, player: RefObject<Me
     s.last = Date.now()
     s.pending = s.pending.then(async () => {
       try {
-        await api('/files/' + encodeURIComponent(s.id) + '/position', data, 'PATCH', { keepalive: true })
-        if (final) {
+        const result = await api<{ watched?: boolean }>('/files/' + encodeURIComponent(s.id) + '/position', data, 'PATCH', { keepalive: true })
+        if (final || (result.watched && !s.reportedEnd)) {
           void client.invalidateQueries({ queryKey: ['cinema'] })
           void client.invalidateQueries({ queryKey: ['files'] })
           void client.invalidateQueries({ queryKey: ['detail', s.id] })
         }
+        if (result.watched) s.reportedEnd = true
       } catch {
         s.lastFinal = undefined
         if (!warned.current) {
@@ -53,9 +55,7 @@ export function usePlaybackProgress(id: string | undefined, player: RefObject<Me
     const s: Playback = { id, started: false, ended: false, time: 0, duration: 0, last: 0, pending: Promise.resolve() }
     warned.current = false
     session.current = s
-    const flush = () => {
-      if (!s.ended) save(s, true)
-    }
+    const flush = () => save(s, true)
     const onVisibility = () => {
       if (document.hidden) flush()
     }
@@ -73,6 +73,8 @@ export function usePlaybackProgress(id: string | undefined, player: RefObject<Me
     if (!s || (s.started && !s.ended)) return
     s.started = true
     s.ended = false
+    s.reportedEnd = false
+    s.lastFinal = undefined
     s.time = 0
     s.last = Date.now()
     void record(s.id)
@@ -80,15 +82,18 @@ export function usePlaybackProgress(id: string | undefined, player: RefObject<Me
   function tick(seconds: number, final = false) {
     const s = session.current
     if (!s?.started || s.ended || !Number.isFinite(seconds) || seconds <= 0) return
+    const previous = s.time
     s.time = seconds
     const duration = player.current?.duration
     if (duration && Number.isFinite(duration)) s.duration = duration
-    if (final || Date.now() - s.last >= 10000) save(s, final)
+    const threshold = s.duration * 0.95
+    if (final || (previous < threshold && seconds >= threshold) || Date.now() - s.last >= 10000) save(s, final)
   }
   function ended() {
     const s = session.current
     if (!s?.started || s.ended) return
-    tick(player.current?.currentTime ?? 0)
+    const duration = player.current?.duration
+    if (duration && Number.isFinite(duration)) s.duration = duration
     s.ended = true
     save(s, true)
   }

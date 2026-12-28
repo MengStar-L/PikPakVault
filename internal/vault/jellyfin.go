@@ -328,6 +328,7 @@ func (a *App) jfEpisodes(ctx context.Context, c *jfCatalog, items []*jfItem, det
 				} else {
 					list, _ = a.catalog.cachedEpisodes(episodeKey(f, v.Season))
 				}
+				list = a.localizeEpisodes(f, v.Season, list, detail, false).Episodes
 			}
 			seasons[key] = list
 		}

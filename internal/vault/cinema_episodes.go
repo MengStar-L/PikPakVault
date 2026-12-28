@@ -11,20 +11,22 @@ import (
 )
 
 type episodeInfo struct {
-	Name     string `json:"name,omitempty"`
-	Original string `json:"original,omitempty"`
-	Summary  string `json:"summary,omitempty"`
-	Date     string `json:"date,omitempty"`
-	Still    string `json:"still,omitempty"`
-	Duration int    `json:"duration,omitempty"`
-	WikiPage int    `json:"wiki_page,omitempty"`
-	AnimeID  int    `json:"anime_id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Original   string `json:"original,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	Date       string `json:"date,omitempty"`
+	Still      string `json:"still,omitempty"`
+	Duration   int    `json:"duration,omitempty"`
+	WikiPage   int    `json:"wiki_page,omitempty"`
+	AnimeID    int    `json:"anime_id,omitempty"`
+	Translated bool   `json:"translated,omitempty"`
 }
 
 type episodeList map[int]episodeInfo
 type episodeCache struct {
-	items   episodeList
-	expires time.Time
+	items      episodeList
+	expires    time.Time
+	incomplete bool
 }
 
 // Episode maps are immutable after publication. Scope them to the actual
@@ -58,8 +60,10 @@ func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season 
 		return previous
 	}
 	items, incomplete := c.lookupEpisodes(ctx, *f, season)
-	if incomplete {
-		mergeEpisodes(items, previous, false)
+	if incomplete || needsChinese(items) {
+		// An empty HTML search or a transient change in the provider's
+		// markup can lose a good translation even on a successful HTTP 200.
+		mergeEpisodes(items, previous, !incomplete && len(items) > 0)
 	}
 	if ctx.Err() != nil && len(items) == 0 {
 		return items
@@ -67,6 +71,8 @@ func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season 
 	ttl := 6 * time.Hour
 	if incomplete || len(items) == 0 {
 		ttl = 5 * time.Minute
+	} else if needsChinese(items) {
+		ttl = 30 * time.Minute
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -82,7 +88,7 @@ func (c *catalogSearch) seasonEpisodes(ctx context.Context, f *filmInfo, season 
 		}
 		delete(c.episodes, oldest)
 	}
-	c.episodes[key] = episodeCache{items, time.Now().Add(ttl)}
+	c.episodes[key] = episodeCache{items: items, expires: time.Now().Add(ttl), incomplete: incomplete}
 	return items
 }
 
@@ -130,12 +136,28 @@ func (c *catalogSearch) lookupEpisodes(ctx context.Context, f filmInfo, season i
 	// even if multiple requests to a primary catalogue stall.
 	primary, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	isAnime := func() bool {
+		return japaneseText(f.Original) || japaneseText(f.Name) || f.Platform == "TV" || slices.ContainsFunc(f.Aliases, japaneseText)
+	}
+	var supplement episodeList
 	if f.Source == "Bangumi" {
+		// TVmaze may need several requests for aliases and artwork. Start
+		// Chinese lookup as soon as Bangumi returns, without waiting for it.
+		var tv episodeList
 		done := make(chan error, 1)
-		go func() { done <- c.bangumiEpisodes(primary, f.ID, items) }()
-		tv, err := c.tvEpisodes(primary, &f, season)
-		bgmErr := <-done
-		incomplete = bgmErr != nil || err != nil
+		go func() {
+			var err error
+			tv, err = c.tvEpisodes(primary, &f, season)
+			done <- err
+		}()
+		bgmErr := c.bangumiEpisodes(primary, f.ID, items)
+		if isAnime() && needsChinese(items) && ctx.Err() == nil {
+			var err error
+			supplement, err = c.animeEpisodes(ctx, f, premiere)
+			incomplete = err != nil
+		}
+		tvErr := <-done
+		incomplete = incomplete || bgmErr != nil || tvErr != nil
 		restrict = len(items) > 0 && bgmErr == nil
 		mergeEpisodes(items, tv, restrict)
 	} else {
@@ -157,13 +179,12 @@ func (c *catalogSearch) lookupEpisodes(ctx context.Context, f filmInfo, season i
 				mergeEpisodes(items, bgm, restrict)
 			}
 		}
+		if isAnime() && needsChinese(items) && ctx.Err() == nil {
+			supplement, err = c.animeEpisodes(ctx, f, premiere)
+			incomplete = incomplete || err != nil
+		}
 	}
-	anime := japaneseText(f.Original) || japaneseText(f.Name) || f.Platform == "TV" || slices.ContainsFunc(f.Aliases, japaneseText)
-	if anime && needsChinese(items) && ctx.Err() == nil {
-		local, err := c.animeEpisodes(ctx, f, premiere)
-		incomplete = incomplete || err != nil
-		mergeEpisodes(items, local, restrict)
-	}
+	mergeEpisodes(items, supplement, restrict)
 	if needsChinese(items) && ctx.Err() == nil {
 		local, err := c.wikiEpisodes(ctx, f, season, premiere)
 		incomplete = incomplete || err != nil
@@ -307,12 +328,35 @@ func (a *App) cinemaEpisodes(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 9*time.Second)
+	refresh := r.Method == http.MethodPost
+	if refresh && cached.Info != nil {
+		key := episodeKey(cached.Info, v.Season)
+		a.catalog.mu.Lock()
+		if entry, ok := a.catalog.episodes[key]; ok {
+			entry.expires = time.Time{}
+			a.catalog.episodes[key] = entry
+		}
+		a.catalog.mu.Unlock()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	items := a.catalog.seasonEpisodes(ctx, cached.Info, v.Season)
 	if items == nil {
 		items = episodeList{}
 	}
-	writeJSON(w, 200, items)
+	result := a.localizeEpisodes(cached.Info, v.Season, items, true, refresh)
+	if r.URL.Query().Get("detail") == "1" {
+		if cached.Info != nil && (result.Notice == missingChineseNotice || len(items) == 0) {
+			a.catalog.mu.Lock()
+			partial := a.catalog.episodes[episodeKey(cached.Info, v.Season)].incomplete
+			a.catalog.mu.Unlock()
+			if partial || ctx.Err() != nil {
+				result.Notice = "部分资料源暂时不可用，可稍后重试"
+			}
+		}
+		writeJSON(w, 200, result)
+	} else {
+		writeJSON(w, 200, result.Episodes)
+	}
 	return nil
 }

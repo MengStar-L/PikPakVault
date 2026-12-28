@@ -132,6 +132,7 @@ INSERT OR IGNORE INTO nodes(id,parent_id,name,kind,created,modified) VALUES('roo
 CREATE TABLE IF NOT EXISTS cinema_folders (node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,kind TEXT NOT NULL,online INTEGER NOT NULL,added INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cinema_webdav (node_id TEXT PRIMARY KEY REFERENCES cinema_folders(node_id) ON DELETE CASCADE,secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cinema_matches (lookup TEXT PRIMARY KEY,payload TEXT NOT NULL,checked INTEGER NOT NULL,manual INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS cinema_translation_cache (season TEXT NOT NULL,field TEXT NOT NULL,source_hash TEXT NOT NULL,translation TEXT NOT NULL,PRIMARY KEY(season,field));
 CREATE INDEX IF NOT EXISTS nodes_parent ON nodes(parent_id,trashed);
 CREATE INDEX IF NOT EXISTS nodes_source ON nodes(source_id,source_path);
 CREATE TABLE IF NOT EXISTS bindings (account_id TEXT NOT NULL REFERENCES accounts(id),node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,remote_id TEXT NOT NULL,state TEXT NOT NULL,remote_name TEXT NOT NULL DEFAULT '',remote_parent TEXT NOT NULL DEFAULT '',thumbnail TEXT NOT NULL DEFAULT '',checked INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account_id,node_id));

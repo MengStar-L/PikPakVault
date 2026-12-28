@@ -9,6 +9,36 @@ import (
 	"pikpakvault/internal/pikpak"
 )
 
+func TestPlaybackCompletionAndLateReports(t *testing.T) {
+	a, call, _ := newCinemaTest(t)
+	call("PUT", "cinema/folders/library", jfObject{"kind": "auto", "online": false}, 200)
+	const path = "files/one/position"
+	check := func(watched bool, position float64) {
+		t.Helper()
+		n, err := a.Store.Node("one", "a")
+		if err != nil || n.Watched != watched || n.Position != position || n.Duration != 100 || (watched && n.PlayedAt == 0) {
+			t.Fatalf("unexpected playback record %+v, %v", n, err)
+		}
+	}
+	call("PATCH", path, jfObject{"position": 94.9, "duration": 100}, 200)
+	call("PATCH", path, jfObject{"position": 0}, 200)
+	check(false, 94.9)
+	call("PATCH", path, jfObject{"position": 95}, 200)
+	check(true, 0)
+	call("PATCH", path, jfObject{"position": 72}, 200)
+	check(true, 0)
+	call("PATCH", "cinema/history/one", jfObject{"action": "reset"}, 200)
+	call("PATCH", path, jfObject{"position": 8}, 200)
+	check(false, 8)
+	call("PATCH", path, jfObject{"ended": true}, 200)
+	check(true, 0)
+	call("PATCH", "files/two/position", jfObject{"ended": true}, 200)
+	n, err := a.Store.Node("two", "a")
+	if err != nil || !n.Watched || n.Duration != 0 || n.Position != 0 {
+		t.Fatalf("explicit end without duration %+v, %v", n, err)
+	}
+}
+
 func TestPlaybackHistoryRequiresExplicitAuthenticatedPlayback(t *testing.T) {
 	a, f := testApp(t)
 	sessionForTest(t, a)

@@ -182,22 +182,7 @@ func (a *App) jfProgress(w http.ResponseWriter, r *http.Request, s jfSession, ro
 	} else if !in.Failed && in.PositionTicks != nil {
 		pos := float64(*in.PositionTicks) / jfTicks
 		duration := float64(in.Item.RunTimeTicks) / jfTicks
-		if duration == 0 {
-			duration = v.Duration
-		}
-		if pos < 0 || pos > 1e8 || duration < 0 || duration > 1e8 {
-			return fail(400, "无效的播放时间")
-		}
-		if duration > 0 {
-			pos = min(pos, duration)
-		}
-		ended := route == "sessions/playing/stopped" && duration > 0 && pos >= duration*0.95
-		if pos > 0 {
-			if ended {
-				pos = 0
-			}
-			_, err = a.Store.DB.Exec(`UPDATE nodes SET played_at=?,opened=?,position=?,duration=?,watched=? WHERE id=? AND trashed=0`, t, t, pos, duration, ended, v.ID)
-		}
+		_, err = a.saveProgress(r.Context(), v.ID, s.account, pos, duration, false)
 	}
 	if err != nil {
 		return err
@@ -233,6 +218,11 @@ func (a *App) jfSync(w http.ResponseWriter, r *http.Request, x *jfItem, account 
 		}
 		if v.Duration > 0 {
 			v.Position = min(v.Position, v.Duration)
+			// An offline sync can carry a stale Played=false together with
+			// its final position. An explicit reset has no positive position.
+			if v.Position >= v.Duration*0.95 {
+				v.Watched = true
+			}
 		}
 		if v.Position > 0 {
 			x.played = now()

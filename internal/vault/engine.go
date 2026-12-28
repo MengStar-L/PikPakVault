@@ -25,6 +25,7 @@ type App struct {
 	Factory       func(Account) (pikpak.Provider, error)
 	MediaHTTP     *http.Client
 	catalog       catalogSearch
+	translation   episodeTranslator
 	thumbs        thumbnailCache
 	playback      playbackLinks
 	previewGate   chan struct{}

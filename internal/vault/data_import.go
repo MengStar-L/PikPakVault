@@ -386,7 +386,7 @@ func replaceData(dst, src *Store) error {
 		return e
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"cinema_webdav", "cinema_folders", "cinema_matches", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
+	for _, table := range []string{"cinema_webdav", "cinema_folders", "cinema_matches", "cinema_translation_cache", "sessions", "bindings", "accounts", "sources", "nodes", "jobs", "events", "settings", "teldrive_monitors", "rss_entries", "rss_subscriptions"} {
 		if _, e = tx.Exec(`DELETE FROM ` + table); e != nil {
 			return e
 		}
@@ -457,6 +457,21 @@ func replaceData(dst, src *Store) error {
 		}
 		rows.Close()
 		if e != nil {
+			return e
+		}
+	}
+	if secret := src.Get(translationKey); secret != "" {
+		var config translationConfig
+		if e = src.Unseal(secret, &config); e != nil {
+			return e
+		}
+		// Require opt-in on the new instance before making billable requests.
+		config.Enabled = false
+		sealed, err := dst.Seal(config)
+		if err != nil {
+			return err
+		}
+		if _, e = tx.Exec(`UPDATE settings SET value=? WHERE key=?`, sealed, translationKey); e != nil {
 			return e
 		}
 	}

@@ -188,6 +188,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	private.HandleFunc("DELETE /api/v1/cinema/folders/{id}", a.endpoint(a.cinemaRemove))
 	private.HandleFunc("POST /api/v1/cinema/match/{id}", a.endpoint(a.cinemaMatch))
 	private.HandleFunc("GET /api/v1/cinema/episodes/{id}", a.endpoint(a.cinemaEpisodes))
+	private.HandleFunc("POST /api/v1/cinema/episodes/{id}/refresh", a.endpoint(a.cinemaEpisodes))
 	private.HandleFunc("PATCH /api/v1/cinema/history/{id}", a.endpoint(a.cinemaHistory))
 	private.HandleFunc("GET /api/v1/files", a.endpoint(a.filesList))
 	private.HandleFunc("POST /api/v1/files", a.endpoint(a.folderCreate))
@@ -207,6 +208,10 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	private.HandleFunc("POST /api/v1/recovery", a.endpoint(a.recoveryCreate))
 	private.HandleFunc("GET /api/v1/settings", a.endpoint(a.settingsGet))
 	private.HandleFunc("PATCH /api/v1/settings", a.endpoint(a.settingsUpdate))
+	private.HandleFunc("GET /api/v1/settings/translation", a.endpoint(a.translationSettings))
+	private.HandleFunc("PUT /api/v1/settings/translation", a.endpoint(a.translationSettings))
+	private.HandleFunc("DELETE /api/v1/settings/translation", a.endpoint(a.translationSettings))
+	private.HandleFunc("POST /api/v1/settings/translation/test", a.endpoint(a.translationSettings))
 	private.HandleFunc("GET /api/v1/export", a.endpoint(a.export))
 	private.HandleFunc("POST /api/v1/backup", a.endpoint(a.backup))
 	private.HandleFunc("POST /api/v1/data/import/preview", a.endpoint(a.importBackupPreview))
@@ -292,7 +297,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	})
 }
 
-var Version = "0.3.26"
+var Version = "0.3.27"
 
 func (a *App) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -977,30 +982,60 @@ func (a *App) position(w http.ResponseWriter, r *http.Request) error {
 	if e := decode(r, &v); e != nil {
 		return e
 	}
-	for _, seconds := range []float64{v.Position, v.Duration} {
+	watched, err := a.saveProgress(r.Context(), r.PathValue("id"), "", v.Position, v.Duration, v.Ended)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true, "watched": watched})
+	return nil
+}
+
+// A player may switch episodes before sending its final stop. A late progress
+// report must never undo completion. Explicit history resets can still do so.
+func (a *App) saveProgress(ctx context.Context, id, account string, position, duration float64, ended bool) (bool, error) {
+	for _, seconds := range []float64{position, duration} {
 		if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 0 || seconds > 1e8 {
-			return fail(400, "播放时间无效")
+			return false, fail(400, "播放时间无效")
 		}
 	}
-	if v.Duration > 0 {
-		v.Position = min(v.Position, v.Duration)
+	tx, err := a.Store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
 	}
-	if v.Ended {
-		v.Position = 0
+	defer tx.Rollback()
+	if account != "" && a.activeFromTx(tx) != account {
+		return false, fail(409, "账号已切换")
 	}
-	// Reset the resume point only on playback completion. A preview with no
-	// playback must never erase an existing bookmark or manufacture a viewing.
-	result, e := a.Store.DB.Exec(`UPDATE nodes SET position=?,opened=?,duration=CASE WHEN ?>0 THEN ? ELSE duration END,
- watched=CASE WHEN ? THEN 1 WHEN ?>0 THEN 0 ELSE watched END
- WHERE id=? AND kind='file' AND trashed=0`, v.Position, now(), v.Duration, v.Duration, v.Ended, v.Position, r.PathValue("id"))
-	if e != nil {
-		return e
+	var oldDuration float64
+	var wasWatched bool
+	err = tx.QueryRowContext(ctx, `SELECT duration,watched FROM nodes WHERE id=? AND kind='file' AND trashed=0`, id).Scan(&oldDuration, &wasWatched)
+	if err == sql.ErrNoRows {
+		return false, fail(404, "文件已不可用")
 	}
-	if count, _ := result.RowsAffected(); count == 0 {
-		return fail(404, "文件已不可用")
+	if err != nil || (!ended && position == 0) {
+		return wasWatched, err
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
+	if duration == 0 {
+		duration = oldDuration
+	}
+	complete := ended || (duration > 0 && position >= duration*0.95)
+	watched := wasWatched || complete
+	if watched {
+		position = 0
+	}
+	t := now()
+	_, err = tx.ExecContext(ctx, `UPDATE nodes SET position=?,duration=?,watched=?,opened=?,
+ played_at=CASE WHEN ? THEN ? ELSE played_at END WHERE id=?`, position, duration, watched, t, !wasWatched && (account != "" || complete), t, id)
+	if err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	if watched && !wasWatched {
+		a.Store.Event("history", id)
+	}
+	return watched, nil
 }
 
 type importInput struct {

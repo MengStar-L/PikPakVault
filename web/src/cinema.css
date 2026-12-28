@@ -1528,6 +1528,16 @@ button.cinema-option:hover {
   font-size: 12px;
   color: var(--muted);
 }
+.cinema-section-head button.episode-source:hover { color:var(--blue) }
+.episode-info .episode-translation {
+  color:var(--blue);
+  font-size:11px;
+  font-weight:500;
+  padding:2px 6px;
+  border-radius:5px;
+  background:#edf2ff;
+  white-space:nowrap;
+}
 .episode-info .episode-meta {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
